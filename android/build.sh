@@ -99,7 +99,6 @@ echo "[6/6] Signing APK with apksigner..."
     --ks "$KEYSTORE" \
     --ks-key-alias aipulse \
     --ks-pass "file:$PW_FILE" \
-    --key-pass "file:$PW_FILE" \
     --out "$OUT_APK" \
     "$BUILD_DIR/aligned.apk"
 
