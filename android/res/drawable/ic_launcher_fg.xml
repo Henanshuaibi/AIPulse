@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Pulse waveform -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M24,58 L37,58 L44,36 L53,72 L62,45 L69,58 L84,58"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="6.5" />
+    <!-- Spark dot -->
+    <path
+        android:fillColor="#A5F3FC"
+        android:pathData="M78,30 L80.5,35.5 L86,38 L80.5,40.5 L78,46 L75.5,40.5 L70,38 L75.5,35.5 Z" />
+</vector>
