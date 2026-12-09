@@ -1,0 +1,18 @@
+# Build & temporary artifacts
+android/build/
+android/*.apk
+android/*.idsig
+*.apk
+*.idsig
+*.keystore
+signing-password
+
+# Python caches
+**/__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local scratch outputs
+data/
+/tmp/
+.DS_Store
