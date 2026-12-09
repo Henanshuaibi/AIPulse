@@ -333,70 +333,14 @@ def parse_aa_official_html(html: str) -> list[dict[str, Any]]:
     return entries
 
 
-def _fetch_aa_maicarons_fallback() -> dict[str, Any]:
-    latest = fetch_json(
-        "https://raw.githubusercontent.com/Maicarons/artificial-analysis-leaderboards/main/data/latest.json"
-    )
-    rel_path = str(latest["path"]).strip("/")
-    updated_at = str(latest.get("date") or "")
-    llms = fetch_json(
-        f"https://raw.githubusercontent.com/Maicarons/artificial-analysis-leaderboards/main/{rel_path}/llms.json",
-        timeout=30,
-    )
-    entries: list[dict[str, Any]] = []
-    for m in llms.get("models", []):
-        ev = m.get("evaluations") or {}
-        intel = _safe_float(ev.get("artificial_analysis_intelligence_index"))
-        if intel is None:
-            continue
-        creator = m.get("creator") or {}
-        pricing = m.get("pricing") or {}
-        speed = m.get("speed") or {}
-        name = str(m.get("name") or m.get("short_name") or m.get("id") or "").strip()
-        if not name:
-            continue
-        vendor = infer_vendor(name, str(creator.get("name") or ""))
-        cid, tier = canonicalize_model_name(name)
-        entries.append(
-            {
-                "id": str(m.get("id") or cid),
-                "canonical_id": cid,
-                "name": name,
-                "vendor": vendor,
-                "creator": str(creator.get("name") or vendor),
-                "tier": tier,
-                "intelligence": round(intel, 2),
-                "coding": _safe_float(ev.get("artificial_analysis_coding_index")),
-                "agentic": _safe_float(ev.get("artificial_analysis_agentic_index")),
-                "hle": _safe_float(ev.get("hle")),
-                "gpqa": _safe_float(ev.get("gpqa")),
-                "terminal_bench": _safe_float(ev.get("terminal_bench_hard")),
-                "mmmu_pro": _safe_float(ev.get("mmmu_pro")),
-                "tps": _safe_float(speed.get("median_output_tokens_per_second")),
-                "price_blended": _safe_float(pricing.get("price_1m_blended_3_to_1")),
-                "open_weights": bool(m.get("open_weights")),
-                "reasoning": bool(m.get("reasoning_model")),
-                "deprecated": bool(m.get("deprecated")),
-                "release_date": str(m.get("release_date") or ""),
-            }
-        )
-    entries.sort(key=lambda x: x["intelligence"], reverse=True)
-    for idx, e in enumerate(entries, start=1):
-        e["rank"] = idx
-    return {"updated_at": updated_at, "entries": entries}
-
-
 def fetch_aa_board() -> dict[str, Any]:
-    """Fetch LIVE official Artificial Analysis leaderboard directly (fallback to mirror only on error)."""
-    try:
-        html = fetch_text("https://artificialanalysis.ai/leaderboards/models", timeout=25, retries=3)
-        entries = parse_aa_official_html(html)
-        if len(entries) >= 30:
-            today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-            return {"updated_at": today, "entries": entries}
-    except Exception:
-        pass
-    return _fetch_aa_maicarons_fallback()
+    """Fetch LIVE official Artificial Analysis leaderboard directly from artificialanalysis.ai."""
+    html = fetch_text("https://artificialanalysis.ai/leaderboards/models", timeout=25, retries=3)
+    entries = parse_aa_official_html(html)
+    if len(entries) < 30:
+        raise RuntimeError(f"AA official HTML returned too few entries: {len(entries)}")
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    return {"updated_at": today, "entries": entries}
 
 
 def parse_seal_leaderboard_html(html: str) -> dict[str, Any]:
