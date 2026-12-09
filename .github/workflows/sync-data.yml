@@ -1,0 +1,83 @@
+name: Sync AI Pulse Data
+
+on:
+  schedule:
+    - cron: "0 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-ai-pulse-data
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: repo
+
+      - name: Checkout previous data branch for cache & fallback
+        continue-on-error: true
+        uses: actions/checkout@v4
+        with:
+          ref: data
+          path: prev_data
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install optional pyarrow for fast LMArena parquet parsing
+        run: python -m pip install --quiet --upgrade pyarrow
+
+      - name: Run unit tests
+        working-directory: repo
+        run: python3 -m unittest discover -s scraper/tests -v
+
+      - name: Sync leaderboards and daily AI news
+        working-directory: repo
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p ../out_data/data
+          python3 -m scraper.sync_all \
+            --out-dir ../out_data/data \
+            --prev-dir ../prev_data/data \
+            --max-translate 60
+
+      - name: Publish JSON snapshot to orphan data branch
+        run: |
+          set -euo pipefail
+          WORK_DIR="$RUNNER_TEMP/data_publish"
+          rm -rf "$WORK_DIR"
+          mkdir -p "$WORK_DIR/data"
+          cp out_data/data/*.json "$WORK_DIR/data/"
+          touch "$WORK_DIR/.nojekyll"
+          cat > "$WORK_DIR/index.html" <<'HTML'
+          <!doctype html>
+          <html lang="zh-CN"><head><meta charset="utf-8"><title>AI Pulse Data Feed</title></head>
+          <body style="font-family:system-ui,sans-serif;padding:24px;max-width:640px;margin:auto">
+          <h2>AI Pulse Data Feed</h2>
+          <ul>
+            <li><a href="data/meta.json">data/meta.json</a></li>
+            <li><a href="data/news.json">data/news.json</a></li>
+            <li><a href="data/leaderboards.json">data/leaderboards.json</a></li>
+          </ul>
+          </body></html>
+          HTML
+
+          cd "$WORK_DIR"
+          git init -b data
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -m "chore(data): sync AI Pulse snapshot ($(date -u +%Y-%m-%dT%H:%M:%SZ))"
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git push --force origin data

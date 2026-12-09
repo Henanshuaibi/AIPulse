@@ -205,15 +205,18 @@ def pretranslate_news_items(
     previous_items: list[dict[str, Any]] | None = None,
     max_new_translations: int = 45,
     translator_fn: Callable[[str], str | None] | None = None,
+    max_seconds: float = 45.0,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """Populate title_zh, summary_zh, content_zh for lang=='en' items without altering originals."""
     prev_by_id = {str(p.get("id") or ""): p for p in (previous_items or []) if p.get("id")}
     tx = translator_fn or _AdaptiveTranslator()
+    deadline = time.monotonic() + max_seconds
 
     stats = {"reused": 0, "translated": 0, "failed": 0, "skipped_budget": 0}
     updated: list[dict[str, Any]] = []
-    new_count = 0
+    pending_indices: list[int] = []
 
+    # Pass 1: reuse cross-run cached translations with zero network calls
     for item in items:
         copy = dict(item)
         if copy.get("lang") != "en":
@@ -233,45 +236,50 @@ def pretranslate_news_items(
                 copy["content_zh"] = str(prev["content_zh"])
                 reused_any = True
 
-        need_title = bool(copy.get("title")) and not copy.get("title_zh")
-        need_summary = bool(copy.get("summary")) and not copy.get("summary_zh")
-        need_content = bool(copy.get("content")) and not copy.get("content_zh")
-
-        if not (need_title or need_summary or need_content):
+        need_any = (
+            (bool(copy.get("title")) and not copy.get("title_zh"))
+            or (bool(copy.get("summary")) and not copy.get("summary_zh"))
+            or (bool(copy.get("content")) and not copy.get("content_zh"))
+        )
+        idx = len(updated)
+        updated.append(copy)
+        if not need_any:
             if reused_any:
                 stats["reused"] += 1
-            updated.append(copy)
-            continue
+        else:
+            pending_indices.append(idx)
 
-        if new_count >= max_new_translations:
+    # Pass 2: translate title & summary first for newest items (instant card flips), then content
+    new_count = 0
+    for idx in pending_indices:
+        copy = updated[idx]
+        if new_count >= max_new_translations or (translator_fn is None and time.monotonic() > deadline):
             stats["skipped_budget"] += 1
-            updated.append(copy)
             continue
-
         new_count += 1
         ok = False
-        if need_title:
+        if copy.get("title") and not copy.get("title_zh"):
             tz = tx(str(copy["title"]))
             if tz:
                 copy["title_zh"] = tz
                 ok = True
-        if need_summary:
+        if copy.get("summary") and not copy.get("summary_zh"):
             if copy.get("summary") == copy.get("title") and copy.get("title_zh"):
                 copy["summary_zh"] = copy["title_zh"]
                 ok = True
-            else:
+            elif translator_fn is not None or time.monotonic() <= deadline:
                 sz = tx(str(copy["summary"]))
                 if sz:
                     copy["summary_zh"] = sz
                     ok = True
-        if need_content:
+        if copy.get("content") and not copy.get("content_zh"):
             if copy.get("content") == copy.get("summary") and copy.get("summary_zh"):
                 copy["content_zh"] = copy["summary_zh"]
                 ok = True
             elif copy.get("content") == copy.get("title") and copy.get("title_zh"):
                 copy["content_zh"] = copy["title_zh"]
                 ok = True
-            elif len(str(copy["content"])) <= 2500:
+            elif len(str(copy["content"])) <= 1200 and (translator_fn is not None or time.monotonic() <= deadline):
                 cz = tx(str(copy["content"]))
                 if cz:
                     copy["content_zh"] = cz
@@ -281,6 +289,5 @@ def pretranslate_news_items(
             stats["translated"] += 1
         else:
             stats["failed"] += 1
-        updated.append(copy)
 
     return updated, stats
