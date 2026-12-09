@@ -128,6 +128,7 @@ public final class Models {
         public List<SingleBoardRow> arenaWebdev = new ArrayList<SingleBoardRow>();
         public List<SingleBoardRow> arenaVision = new ArrayList<SingleBoardRow>();
         public List<SingleBoardRow> livebench = new ArrayList<SingleBoardRow>();
+        public List<SingleBoardRow> sealMc = new ArrayList<SingleBoardRow>();
         public List<SingleBoardRow> swebench = new ArrayList<SingleBoardRow>();
     }
 
@@ -201,8 +202,10 @@ public final class Models {
             if (bm != null) {
                 data.aaUpdated = optNestedString(bm, "aa", "updated_at");
                 data.arenaUpdated = optNestedString(bm, "lmarena", "updated_at");
-                data.livebenchUpdated = optNestedString(bm, "livebench", "updated_at");
-                data.sweUpdated = optNestedString(bm, "swebench", "updated_at");
+                data.livebenchUpdated = optNestedString(bm, "seal_hle", "updated_at");
+                if (data.livebenchUpdated.isEmpty()) data.livebenchUpdated = optNestedString(bm, "livebench", "updated_at");
+                data.sweUpdated = optNestedString(bm, "swe_atlas", "updated_at");
+                if (data.sweUpdated.isEmpty()) data.sweUpdated = optNestedString(bm, "swebench", "updated_at");
             }
 
             JSONArray compArr = root.optJSONArray("composite");
@@ -288,8 +291,11 @@ public final class Models {
                 parseArenaRows(boards.optJSONArray("lmarena_text"), data.arenaText);
                 parseArenaRows(boards.optJSONArray("lmarena_webdev"), data.arenaWebdev);
                 parseArenaRows(boards.optJSONArray("lmarena_vision"), data.arenaVision);
-                parseLivebenchRows(boards.optJSONArray("livebench"), data.livebench);
-                parseSweRows(boards.optJSONArray("swebench"), data.swebench);
+                JSONArray hleArr = boards.optJSONArray("seal_hle");
+                parseLivebenchRows(hleArr != null ? hleArr : boards.optJSONArray("livebench"), data.livebench);
+                parseLivebenchRows(boards.optJSONArray("seal_mc"), data.sealMc);
+                JSONArray sweArr = boards.optJSONArray("swe_atlas");
+                parseSweRows(sweArr != null ? sweArr : boards.optJSONArray("swebench"), data.swebench);
             }
         } catch (Throwable ignored) {
         }
@@ -348,10 +354,10 @@ public final class Models {
     }
 
     private static String boardDisplayName(String key) {
-        if ("aa".equals(key)) return "Artificial Analysis (AA)";
+        if ("aa".equals(key)) return "Artificial Analysis (官方)";
         if ("lmarena".equals(key)) return "LMArena (Arena AI)";
-        if ("livebench".equals(key)) return "LiveBench";
-        if ("swebench".equals(key)) return "SWE-bench Verified";
+        if ("seal_hle".equals(key) || "livebench".equals(key)) return "Scale SEAL 前沿 (HLE/MC)";
+        if ("swe_atlas".equals(key) || "swebench".equals(key)) return "Scale SWE Atlas (代码工程)";
         return key;
     }
 

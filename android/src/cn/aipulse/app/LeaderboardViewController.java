@@ -34,7 +34,7 @@ public final class LeaderboardViewController {
     private static final int BOARD_LIVEBENCH = 3;
     private static final int BOARD_SWEBENCH = 4;
 
-    private static final String[] BOARD_NAMES = {"综合总榜", "AA 榜", "LMArena", "LiveBench", "SWE-bench"};
+    private static final String[] BOARD_NAMES = {"综合总榜", "AA 榜", "LMArena", "SEAL 前沿", "SWE Atlas"};
     private static final String[] VENDORS = {"全部", "Google", "Anthropic", "OpenAI", "DeepSeek", "Meta", "xAI", "Qwen", "其他"};
 
     private final Activity activity;
@@ -45,6 +45,7 @@ public final class LeaderboardViewController {
     private int activeBoard = BOARD_COMPOSITE;
     private int aaSortMode = 0; // 0=intel, 1=coding, 2=agentic
     private int arenaSubTab = 0; // 0=text, 1=webdev, 2=vision
+    private int sealSubTab = 0; // 0=hle-diamond, 1=multichallenge
     private String selectedVendor = "全部";
     private String searchQuery = "";
     private boolean onlyMultiBoard = true;
@@ -266,6 +267,19 @@ public final class LeaderboardViewController {
                     }
                 });
             }
+        } else if (activeBoard == BOARD_LIVEBENCH) {
+            String[] subs = {"HLE-Diamond 推理", "MultiChallenge 多轮"};
+            for (int i = 0; i < subs.length; i++) {
+                final int sub = i;
+                addTogglePill(subs[i], sealSubTab == sub, new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        sealSubTab = sub;
+                        rebuildContextControls();
+                        rebuildRows();
+                    }
+                });
+            }
         }
     }
 
@@ -315,7 +329,7 @@ public final class LeaderboardViewController {
                 if (!matchesVendorAndSearch(m.displayName, m.vendor, m.canonicalId)) continue;
                 displayedRows.add(m);
             }
-            caption = "融合权重 AA 35% · Arena 35% · LiveBench 15% · SWE 15% | 共 " + displayedRows.size() + " 个模型";
+            caption = "融合权重 AA 35% · Arena 30% · SEAL HLE 20% · SWE Atlas 15% | 共 " + displayedRows.size() + " 个模型";
         } else if (activeBoard == BOARD_AA) {
             List<Models.SingleBoardRow> tmp = new ArrayList<Models.SingleBoardRow>();
             for (Models.SingleBoardRow r : data.aa) {
@@ -344,17 +358,19 @@ public final class LeaderboardViewController {
             }
             caption = "LMArena 官方数据集 (" + data.arenaUpdated + ") · 显示 " + displayedRows.size() + " 条";
         } else if (activeBoard == BOARD_LIVEBENCH) {
-            for (Models.SingleBoardRow r : data.livebench) {
+            List<Models.SingleBoardRow> src = (sealSubTab == 1 && !data.sealMc.isEmpty()) ? data.sealMc : data.livebench;
+            for (Models.SingleBoardRow r : src) {
                 if (!matchesVendorAndSearch(r.name, r.vendor, r.canonicalId)) continue;
                 displayedRows.add(r);
             }
-            caption = "LiveBench 防刷题客观基准 (" + data.livebenchUpdated + ") · 显示 " + displayedRows.size() + " 条";
+            String subName = sealSubTab == 1 ? "Scale SEAL MultiChallenge" : "Scale SEAL HLE-Diamond";
+            caption = subName + " (" + data.livebenchUpdated + ") · 显示 " + displayedRows.size() + " 条";
         } else if (activeBoard == BOARD_SWEBENCH) {
             for (Models.SingleBoardRow r : data.swebench) {
                 if (!matchesVendorAndSearch(r.name, r.vendor, r.subTitle)) continue;
                 displayedRows.add(r);
             }
-            caption = "SWE-bench Verified (" + data.sweUpdated + ") · 显示 " + displayedRows.size() + " 条";
+            caption = "Scale SWE Atlas 真实软件工程 (" + data.sweUpdated + ") · 显示 " + displayedRows.size() + " 条";
         }
 
         if (boardCaptionTv != null) boardCaptionTv.setText(caption);
@@ -422,26 +438,25 @@ public final class LeaderboardViewController {
         addBoardBar(box, "LMArena 人类盲测", m.hasArena,
                 m.hasArena ? String.format(Locale.US, "Elo %.1f  (#%d)", m.arenaElo, m.arenaRank) : "暂未收录",
                 m.arenaNorm, palette.green);
-        addBoardBar(box, "LiveBench 客观基准", m.hasLivebench,
-                m.hasLivebench ? String.format(Locale.US, "均分 %.2f  (#%d)", m.livebenchScore, m.livebenchRank) : "暂未收录",
+        addBoardBar(box, "Scale SEAL HLE-Diamond", m.hasLivebench,
+                m.hasLivebench ? String.format(Locale.US, "得分 %.1f  (#%d)", m.livebenchScore, m.livebenchRank) : "暂未收录",
                 m.livebenchNorm, palette.amber);
-        addBoardBar(box, "SWE-bench Verified", m.hasSwe,
-                m.hasSwe ? String.format(Locale.US, "解决率 %.1f%%  (#%d)", m.sweScore, m.sweRank) : "暂未收录",
+        addBoardBar(box, "Scale SWE Atlas (代码工程)", m.hasSwe,
+                m.hasSwe ? String.format(Locale.US, "得分 %.1f%%  (#%d)", m.sweScore, m.sweRank) : "暂未收录",
                 m.sweNorm, Color.parseColor("#8B5CF6"));
 
         // AA Sub-metrics
         if (m.hasAa) {
             StringBuilder sb = new StringBuilder();
-            appendMetric(sb, "Coding", m.aaCoding, "");
-            appendMetric(sb, "Agentic", m.aaAgentic, "");
-            appendMetric(sb, "HLE", m.aaHle, "");
-            appendMetric(sb, "GPQA", m.aaGpqa, "");
-            appendMetric(sb, "Terminal-Bench", m.aaTerminal, "");
-            appendMetric(sb, "MMMU-Pro", m.aaMmmu, "");
+            appendMetric(sb, "FrontierCode", m.aaCoding, "%");
+            appendMetric(sb, "Terminal-Bench", m.aaAgentic, "%");
+            appendMetric(sb, "HLE", m.aaHle, "%");
+            appendMetric(sb, "GPQA", m.aaGpqa, "%");
+            appendMetric(sb, "Omniscience", m.aaMmmu, "");
             appendMetric(sb, "速度", m.aaTps, " tok/s");
             appendMetric(sb, "综合价格", m.aaPrice, " $/1M");
             if (sb.length() > 0) {
-                addSectionTitle(box, "AA 细分维度");
+                addSectionTitle(box, "AA 官方细分维度");
                 addDetailText(box, sb.toString());
             }
         }
@@ -468,14 +483,14 @@ public final class LeaderboardViewController {
                 if (sb.length() > 0) sb.append("  ·  ");
                 sb.append(e.getKey()).append(" ").append(String.format(Locale.US, "%.1f", e.getValue()));
             }
-            addSectionTitle(box, "LiveBench 分类均分");
+            addSectionTitle(box, "Scale SEAL 前沿子分");
             addDetailText(box, sb.toString());
         }
 
         // SWE-bench agent info
         if (m.hasSwe && m.sweAgent != null && !m.sweAgent.isEmpty()) {
-            addSectionTitle(box, "SWE-bench 最佳提交");
-            addDetailText(box, m.sweAgent + (m.sweDate.isEmpty() ? "" : "\n提交日期：" + m.sweDate));
+            addSectionTitle(box, "SWE Atlas 最佳评测条目");
+            addDetailText(box, m.sweAgent + (m.sweDate.isEmpty() ? "" : "\n评测日期：" + m.sweDate));
         }
 
         sv.addView(box);
@@ -641,11 +656,11 @@ public final class LeaderboardViewController {
             }
             if (m.hasLivebench) {
                 if (line.length() > 0) line.append("  ·  ");
-                line.append(String.format(Locale.US, "LB %.1f", m.livebenchScore));
+                line.append(String.format(Locale.US, "HLE %.1f", m.livebenchScore));
             }
             if (m.hasSwe) {
                 if (line.length() > 0) line.append("  ·  ");
-                line.append(String.format(Locale.US, "SWE %.1f%%", m.sweScore));
+                line.append(String.format(Locale.US, "SWE %.1f", m.sweScore));
             }
             TextView metricsTv = new TextView(activity);
             metricsTv.setText(line.toString());

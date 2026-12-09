@@ -12,9 +12,9 @@ from typing import Any, Callable
 from scraper.leaderboards import (
     build_composite,
     fetch_aa_board,
-    fetch_livebench_board,
     fetch_lmarena_board,
-    fetch_swebench_board,
+    fetch_seal_hle_board,
+    fetch_swe_atlas_board,
 )
 from scraper.news import NEWS_SOURCES, fetch_single_news_source, merge_and_dedupe_news
 from scraper.translator import pretranslate_news_items
@@ -71,14 +71,16 @@ def run_sync(
     fetchers = board_fetchers or {
         "aa": fetch_aa_board,
         "lmarena": fetch_lmarena_board,
-        "livebench": fetch_livebench_board,
-        "swebench": fetch_swebench_board,
+        "seal_hle": fetch_seal_hle_board,
+        "swe_atlas": fetch_swe_atlas_board,
     }
     lb_meta_report: dict[str, dict[str, Any]] = {}
     boards_meta: dict[str, dict[str, Any]] = {}
     raw_boards: dict[str, dict[str, Any]] = {}
 
-    def _run_one_board(item: tuple[str, Callable[[], dict[str, Any]]]) -> tuple[str, dict[str, Any] | None, str | None]:
+    def _run_one_board(
+        item: tuple[str, Callable[[], dict[str, Any]]]
+    ) -> tuple[str, dict[str, Any] | None, str | None]:
         bname, fn = item
         try:
             res = fn()
@@ -98,12 +100,18 @@ def run_sync(
             if bname == "lmarena":
                 raw_boards["lmarena_text"] = {"updated_at": updated_at, "entries": entries}
                 raw_boards["lmarena_webdev"] = {
-                    "updated_at": updated_at,
+                    "updated_at": str(res.get("webdev_updated_at") or updated_at),
                     "entries": list(res.get("webdev") or prev_boards.get("lmarena_webdev") or []),
                 }
                 raw_boards["lmarena_vision"] = {
                     "updated_at": updated_at,
                     "entries": list(res.get("vision") or prev_boards.get("lmarena_vision") or []),
+                }
+            elif bname == "seal_hle":
+                raw_boards["seal_hle"] = {"updated_at": updated_at, "entries": entries}
+                raw_boards["seal_mc"] = {
+                    "updated_at": updated_at,
+                    "entries": list(res.get("multichallenge") or prev_boards.get("seal_mc") or []),
                 }
             else:
                 raw_boards[bname] = {"updated_at": updated_at, "entries": entries}
@@ -127,6 +135,16 @@ def run_sync(
                     "updated_at": prev_updated,
                     "entries": list(prev_boards.get("lmarena_vision") or []),
                 }
+            elif bname == "seal_hle":
+                fallback_entries = list(prev_boards.get("seal_hle") or prev_boards.get("livebench") or [])
+                raw_boards["seal_hle"] = {"updated_at": prev_updated, "entries": fallback_entries}
+                raw_boards["seal_mc"] = {
+                    "updated_at": prev_updated,
+                    "entries": list(prev_boards.get("seal_mc") or []),
+                }
+            elif bname == "swe_atlas":
+                fallback_entries = list(prev_boards.get("swe_atlas") or prev_boards.get("swebench") or [])
+                raw_boards["swe_atlas"] = {"updated_at": prev_updated, "entries": fallback_entries}
             else:
                 fallback_entries = list(prev_boards.get(bname) or [])
                 raw_boards[bname] = {"updated_at": prev_updated, "entries": fallback_entries}
@@ -140,21 +158,76 @@ def run_sync(
                 "error": err or "failed",
             }
 
+    # Mirror board meta under legacy keys too so v1.0.0 and v1.1.0 both parse cleanly
+    if "seal_hle" in boards_meta:
+        boards_meta["livebench"] = boards_meta["seal_hle"]
+    if "swe_atlas" in boards_meta:
+        boards_meta["swebench"] = boards_meta["swe_atlas"]
+
     composite_all = build_composite(raw_boards)
-    # Keep all multi-board models plus top 80 single-board models to keep mobile payload snappy
-    multi = [m for m in composite_all if m["coverage"] >= 2]
-    singles = [m for m in composite_all if m["coverage"] < 2][:80]
-    composite_trimmed = multi + singles
+    composite_trimmed = composite_all[:220]
     for idx, m in enumerate(composite_trimmed, start=1):
         m["rank"] = idx
+    multi_count = sum(1 for m in composite_trimmed if m["coverage"] >= 2)
 
-    # Keep active AA models (top 220) + recent deprecated (top 40) so hide-deprecated toggle works smoothly
     aa_entries = (raw_boards.get("aa") or {}).get("entries") or []
     aa_active = [e for e in aa_entries if not e.get("deprecated")][:220]
     aa_dep = [e for e in aa_entries if e.get("deprecated")][:40]
     aa_compact = sorted(aa_active + aa_dep, key=lambda x: x.get("intelligence", 0), reverse=True)
     for idx, e in enumerate(aa_compact, start=1):
         e["rank"] = idx
+
+    # Format SEAL HLE & SWE Atlas rows compatible with SingleBoardRow in Android client
+    seal_hle_rows = []
+    for idx, e in enumerate(((raw_boards.get("seal_hle") or {}).get("entries") or [])[:80], start=1):
+        cats = {"HLE-Diamond": e.get("score", 0.0)}
+        if e.get("multichallenge") is not None:
+            cats["MultiChallenge"] = e["multichallenge"]
+        seal_hle_rows.append(
+            {
+                "rank": idx,
+                "canonical_id": e.get("canonical_id", ""),
+                "name": e.get("name", ""),
+                "vendor": e.get("vendor", "Other"),
+                "global_avg": e.get("score", 0.0),
+                "score": e.get("score", 0.0),
+                "ci": e.get("ci"),
+                "date": e.get("date", ""),
+                "categories": cats,
+            }
+        )
+
+    seal_mc_rows = []
+    for idx, e in enumerate(((raw_boards.get("seal_mc") or {}).get("entries") or [])[:80], start=1):
+        seal_mc_rows.append(
+            {
+                "rank": idx,
+                "canonical_id": e.get("canonical_id", ""),
+                "name": e.get("name", ""),
+                "vendor": e.get("vendor", "Other"),
+                "global_avg": e.get("score", 0.0),
+                "score": e.get("score", 0.0),
+                "ci": e.get("ci"),
+                "date": e.get("date", ""),
+                "categories": {"MultiChallenge": e.get("score", 0.0)},
+            }
+        )
+
+    swe_atlas_rows = []
+    for idx, e in enumerate(((raw_boards.get("swe_atlas") or {}).get("entries") or [])[:80], start=1):
+        swe_atlas_rows.append(
+            {
+                "rank": idx,
+                "canonical_id": e.get("canonical_id", ""),
+                "agent_model": e.get("name", ""),
+                "base_model": e.get("name", ""),
+                "vendor": e.get("vendor", "Other"),
+                "resolved": e.get("score", 0.0),
+                "score": e.get("score", 0.0),
+                "date": e.get("date", ""),
+                "open_weights": False,
+            }
+        )
 
     leaderboards_payload = {
         "updated_at": now_iso,
@@ -165,8 +238,11 @@ def run_sync(
             "lmarena_text": ((raw_boards.get("lmarena_text") or {}).get("entries") or [])[:160],
             "lmarena_webdev": ((raw_boards.get("lmarena_webdev") or {}).get("entries") or [])[:80],
             "lmarena_vision": ((raw_boards.get("lmarena_vision") or {}).get("entries") or [])[:80],
-            "livebench": ((raw_boards.get("livebench") or {}).get("entries") or [])[:80],
-            "swebench": ((raw_boards.get("swebench") or {}).get("entries") or [])[:120],
+            "livebench": seal_hle_rows,
+            "seal_hle": seal_hle_rows,
+            "seal_mc": seal_mc_rows,
+            "swebench": swe_atlas_rows,
+            "swe_atlas": swe_atlas_rows,
         },
     }
 
@@ -216,7 +292,6 @@ def run_sync(
     merged_news = merge_and_dedupe_news(collected_news, max_days=7, max_items=150)
 
     # --- 3. Incremental free pre-translation ---
-    tx_stats = {"reused": 0, "translated": 0, "failed": 0, "skipped_budget": 0}
     if not skip_translate:
         merged_news, tx_stats = pretranslate_news_items(
             merged_news,
@@ -224,7 +299,6 @@ def run_sync(
             max_new_translations=max_new_translations,
         )
     else:
-        # Even when skipping live translation, preserve previously cached *_zh if available
         merged_news, tx_stats = pretranslate_news_items(
             merged_news,
             previous_items=prev_news_items,
@@ -237,13 +311,13 @@ def run_sync(
     }
 
     meta_payload = {
-        "schema_version": 1,
+        "schema_version": 2,
         "generated_at": now_iso,
         "leaderboards": lb_meta_report,
         "news_sources": news_meta_report,
         "counts": {
             "composite_models": len(composite_trimmed),
-            "multi_board_models": len(multi),
+            "multi_board_models": multi_count,
             "news_items": len(merged_news),
         },
         "translation_stats": tx_stats,

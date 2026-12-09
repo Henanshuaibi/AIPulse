@@ -1,24 +1,24 @@
-"""4-board AI leaderboard fetchers, canonicalizer, normalizer, and composite engine."""
+"""4-board live 2026 AI leaderboard fetchers (AA Official, LMArena, Scale SEAL HLE & SWE Atlas)."""
 
 from __future__ import annotations
 
-import csv
 import io
+import json
 import math
 import re
-import urllib.parse
+from datetime import datetime, timezone
 from typing import Any
 
 from scraper.http_util import fetch_bytes, fetch_json, fetch_text
 
 BOARD_WEIGHTS = {
     "aa": 0.35,
-    "lmarena": 0.35,
-    "livebench": 0.15,
-    "swebench": 0.15,
+    "lmarena": 0.30,
+    "seal_hle": 0.20,
+    "swe_atlas": 0.15,
 }
 
-_EFFORT_WORDS = (
+_EFFORT_OR_HARNESS_WORDS = (
     "xhigh",
     "max",
     "high",
@@ -32,6 +32,17 @@ _EFFORT_WORDS = (
     "effort",
     "thinking",
     "reasoning",
+    "claude code",
+    "antigravity cli",
+    "gemini cli",
+    "codex",
+    "muse code",
+    "mini-swe-agent",
+    "swe-agent",
+    "openhands",
+    "mcp-atlas",
+    "scaffold",
+    "agent",
 )
 
 _PAREN_RE = re.compile(r"\(([^)]*)\)")
@@ -42,19 +53,16 @@ _CTX_TOKEN_RE = re.compile(r"\b\d+[km]\b", re.IGNORECASE)
 _CLAUDE_VER_FIRST_RE = re.compile(
     r"\bclaude\s+(\d+(?:\.\d+)?)\s+(opus|sonnet|haiku|fable)\b"
 )
-_CLAUDE_TIER_FIRST_RE = re.compile(
-    r"\bclaude\s+(opus|sonnet|haiku|fable)\s+(\d+(?:\.\d+)?)\b"
-)
 
 
 def infer_vendor(name: str, org_hint: str = "") -> str:
     combined = f"{org_hint} {name}".lower()
     rules = [
         ("Google", ("google", "gemini", "gemma", "deepmind", "palm")),
-        ("Anthropic", ("anthropic", "claude")),
+        ("Anthropic", ("anthropic", "claude", "fable")),
         ("OpenAI", ("openai", "gpt-", "gpt ", "chatgpt", "o1-", "o1 ", "o3-", "o3 ", "o4-")),
         ("DeepSeek", ("deepseek",)),
-        ("Meta", ("meta", "llama", "muse wonder", "muse ")),
+        ("Meta", ("meta", "llama", "muse wonder", "muse spark", "muse ember", "muse ")),
         ("xAI", ("xai", "x.ai", "grok")),
         ("Qwen", ("qwen", "alibaba", "qwq")),
         ("Zhipu", ("zhipu", "z ai", "z.ai", "glm-", "glm ")),
@@ -63,6 +71,8 @@ def infer_vendor(name: str, org_hint: str = "") -> str:
         ("MiniMax", ("minimax",)),
         ("ByteDance", ("bytedance", "doubao", "seed")),
         ("Xiaomi", ("xiaomi", "mimo")),
+        ("Amazon", ("amazon", "nova", "ergo")),
+        ("StepFun", ("stepfun", "step 5", "step-")),
     ]
     for vendor, needles in rules:
         if any(n in combined for n in needles):
@@ -70,33 +80,13 @@ def infer_vendor(name: str, org_hint: str = "") -> str:
     return "Other"
 
 
-def extract_swebench_base_model(agent_model: str) -> str:
-    text = agent_model.strip()
-    if "+" in text:
-        text = text.split("+")[-1].strip()
-    elif " with " in text.lower():
-        idx = text.lower().rfind(" with ")
-        text = text[idx + 6 :].strip()
-    # Strip trailing parenthetical dates or standalone effort/preview markers
-    text = re.sub(r"\(\s*202\d[-/]?\d{2}[-/]?\d{2}\s*\)", "", text)
-    text = re.sub(r"\(\s*202\d\d{4}\s*\)", "", text)
-    text = re.sub(
-        r"\b(preview|experimental|exp|medium|high|low|xhigh|max|thinking)\b",
-        "",
-        text,
-        flags=re.IGNORECASE,
-    )
-    text = re.sub(r"\s+", " ", text).strip(" -_,")
-    return text
-
-
 def canonicalize_model_name(raw_name: str) -> tuple[str, str]:
     """Return (canonical_id, detected_effort_tier).
 
-    Merges reasoning effort tiers & date/preview tags while strictly preserving
-    distinct product tiers (Opus vs Sonnet, Carbon vs Neon) and non-reasoning variants.
+    Strips reasoning effort levels, coding-agent harness names, and date/preview markers
+    while preserving distinct product tiers (Opus vs Sonnet, Carbon vs Neon) and non-reasoning.
     """
-    text = (raw_name or "").strip()
+    text = (raw_name or "").replace("*", "").replace("\n", " ").strip()
     if not text:
         return "", ""
 
@@ -107,16 +97,16 @@ def canonicalize_model_name(raw_name: str) -> tuple[str, str]:
         nonlocal is_non_reasoning
         inner = match.group(1).strip()
         low = inner.lower()
-        if "non-reasoning" in low or "non reasoning" in low or "no thinking" in low:
+        if "non-reasoning" in low or "non reasoning" in low or "no thinking" in low or "non-thinking" in low:
             is_non_reasoning = True
             return ""
-        # Check if parenthetical is purely effort / fallback / date / preview metadata
         parts = [p.strip() for p in re.split(r"[,;/]", inner) if p.strip()]
         kept: list[str] = []
         for p in parts:
             pl = p.lower()
-            if any(w == pl or w in pl for w in _EFFORT_WORDS):
-                detected_tiers.append(p)
+            if any(w == pl or w in pl for w in _EFFORT_OR_HARNESS_WORDS):
+                if pl in ("xhigh", "max", "high", "medium", "low", "minimal", "default fallback"):
+                    detected_tiers.append(p)
             elif re.fullmatch(r"202\d[-/]?\d{2}(?:[-/]?\d{2})?", pl) or pl in (
                 "preview",
                 "exp",
@@ -131,26 +121,33 @@ def canonicalize_model_name(raw_name: str) -> tuple[str, str]:
 
     s = _PAREN_RE.sub(_clean_paren, text)
 
-    # Check inline non-reasoning outside parens
-    if re.search(r"\bnon[-\s]?reasoning\b", s, re.IGNORECASE):
+    if re.search(r"\bnon[-\s]?(?:reasoning|thinking)\b", s, re.IGNORECASE):
         is_non_reasoning = True
-        s = re.sub(r"\bnon[-\s]?reasoning\b", " ", s, flags=re.IGNORECASE)
+        s = re.sub(r"\bnon[-\s]?(?:reasoning|thinking)\b", " ", s, flags=re.IGNORECASE)
 
-    # Normalize separators while preserving decimal dots in version numbers (4.5, 5.5)
     s = s.lower()
-    s = re.sub(r"(?<=\d)-(?=\d\b)", ".", s)  # claude-opus-4-5 -> claude-opus-4.5
+    s = re.sub(r"(?<=\d)-(?=\d\b)", ".", s)
     s = re.sub(r"[_/]+", " ", s)
-    s = re.sub(r"(?<!\d)-(?!\d)", " ", s)
-    s = re.sub(r"\b(\d+)\s+(\d)\b", lambda m: f"{m.group(1)}.{m.group(2)}" if int(m.group(1)) <= 9 else m.group(0), s)
+    s = re.sub(r"(?<=[a-z])-|-+(?=[a-z])", " ", s)
+    s = re.sub(
+        r"\b(\d+)\s+(\d)\b",
+        lambda m: f"{m.group(1)}.{m.group(2)}" if int(m.group(1)) <= 9 else m.group(0),
+        s,
+    )
 
-    # Remove vendor path prefixes if present (e.g. "google/gemini..." already turned to space)
-    s = re.sub(r"^(?:google|anthropic|openai|deepseek ai|meta llama|xai|alibaba|zhipu)\s+", "", s)
+    # Remove vendor prefixes & shorthand normalization
+    s = re.sub(r"^(?:google|anthropic|openai|deepseek ai|meta llama|xai|alibaba|zhipu|amazon)\s+", "", s)
+    s = re.sub(r"^fable\s+(\d+(?:\.\d+)?)\b", r"claude fable \1", s)
+    s = re.sub(r"^opus\s+(\d+(?:\.\d+)?)\b", r"claude opus \1", s)
+    s = re.sub(r"^sonnet\s+(\d+(?:\.\d+)?)\b", r"claude sonnet \1", s)
+    s = re.sub(r"\bmuse\s+wonder\s+1\.0\b", "muse wonder", s)
+    s = re.sub(r"\bergo\s+1\.0\b", "amazon ergo", s)
+    s = re.sub(r"^ergo$", "amazon ergo", s)
 
-    # Strip date stamps and context-size/effort/preview tokens
     s = _DATE_RE.sub(" ", s)
     s = _CTX_TOKEN_RE.sub(" ", s)
 
-    # Capture inline effort tokens (e.g. "-high-effort", "-thinking")
+    # Strip effort suffix tokens (including Qwen4 (Max) vs Qwen4-Max -> both normalize cleanly to qwen4)
     for tok in ("xhigh", "high", "medium", "low", "minimal", "max"):
         if re.search(rf"\b{tok}\b(?:\s+effort)?", s):
             if not detected_tiers:
@@ -163,16 +160,15 @@ def canonicalize_model_name(raw_name: str) -> tuple[str, str]:
         s,
     )
 
-    # Standardize Claude ordering: "claude 4.5 opus" -> "claude opus 4.5"
     s = _CLAUDE_VER_FIRST_RE.sub(r"claude \2 \1", s)
-    # Collapse punctuation/whitespace
     s = re.sub(r"[^a-z0-9.\s]+", " ", s)
     s = re.sub(r"\s+", " ", s).strip()
 
-    # Standardize common version glue ("gpt 6" -> "gpt-6", "glm 4.5v" -> "glm-4.5v")
     s = re.sub(r"\bgpt\s+(\d+(?:\.\d+)?)\b", r"gpt-\1", s)
     s = re.sub(r"\bglm\s+(\d+(?:\.\d+)?v?)\b", r"glm-\1", s)
     s = re.sub(r"\bdeepseek\s+(r\d+|v\d+(?:\.\d+)?)\b", r"deepseek-\1", s)
+    s = re.sub(r"\bqwen\s+(\d+(?:\.\d+)?)\b", r"qwen\1", s)
+    s = re.sub(r"\bminimax\s+m(\d+(?:\.\d+)?)\b", r"minimax-m\1", s)
 
     if is_non_reasoning and s:
         s = f"{s} [non-reasoning]"
@@ -190,9 +186,7 @@ def normalize_p10_max(
     ref_vals = sorted(
         v
         for k, v in raw_scores.items()
-        if v is not None
-        and math.isfinite(v)
-        and (reference_keys is None or k in reference_keys)
+        if v is not None and math.isfinite(v) and (reference_keys is None or k in reference_keys)
     )
     if not ref_vals:
         ref_vals = sorted(v for v in raw_scores.values() if v is not None and math.isfinite(v))
@@ -228,8 +222,118 @@ def _safe_float(val: Any) -> float | None:
         return None
 
 
-def fetch_aa_board() -> dict[str, Any]:
-    """Fetch Artificial Analysis LLM leaderboard from Maicarons daily snapshot."""
+def _pct(val: Any) -> float | None:
+    f = _safe_float(val)
+    if f is None:
+        return None
+    return round(f * 100.0, 2) if 0.0 <= f <= 1.0 else round(f, 2)
+
+
+def _extract_next_rsc(html: str) -> str:
+    chunks: list[str] = []
+    for m in re.finditer(r'self\.__next_f\.push\(\[1,"((?:\\.|[^"\\])*)"\]\)', html or ""):
+        try:
+            chunks.append(json.loads('"' + m.group(1) + '"'))
+        except Exception:
+            continue
+    return "".join(chunks)
+
+
+def parse_aa_official_html(html: str) -> list[dict[str, Any]]:
+    """Parse live Artificial Analysis models directly from official SSR Next.js RSC stream."""
+    rsc = _extract_next_rsc(html)
+    if not rsc:
+        return []
+    dec = json.JSONDecoder()
+    raw_models: list[dict[str, Any]] = []
+    pos = 0
+    seen_ids: set[str] = set()
+
+    for m_idx in re.finditer(r'"intelligenceIndex"\s*:', rsc):
+        idx = m_idx.start()
+        if idx < pos:
+            continue
+        start_m = None
+        for cand in re.finditer(r'\{\s*"id"\s*:', rsc[max(0, idx - 1600) : idx]):
+            start_m = cand
+        if start_m is not None:
+            start = max(0, idx - 1600) + start_m.start()
+            try:
+                obj, end = dec.raw_decode(rsc, start)
+                if isinstance(obj, dict) and "intelligenceIndex" in obj and "name" in obj:
+                    mid = str(obj.get("id") or obj.get("name"))
+                    if mid not in seen_ids:
+                        seen_ids.add(mid)
+                        raw_models.append(obj)
+                    pos = end
+                    continue
+            except Exception:
+                pass
+        pos = idx + 20
+
+    entries: list[dict[str, Any]] = []
+    for m in raw_models:
+        intel = _safe_float(m.get("intelligenceIndex"))
+        if intel is None:
+            continue
+        name = str(m.get("name") or m.get("shortName") or "").strip()
+        if not name:
+            continue
+        creator = str(m.get("modelCreatorName") or "")
+        vendor = infer_vendor(name, creator)
+        cid, tier = canonicalize_model_name(name)
+        if not tier and m.get("suffix"):
+            tier = str(m.get("suffix"))
+        scores = m.get("scores") or {}
+
+        p_in = _safe_float(m.get("price1mInputTokens"))
+        p_out = _safe_float(m.get("price1mOutputTokens"))
+        blended = round((3.0 * p_in + p_out) / 4.0, 2) if (p_in is not None and p_out is not None) else None
+
+        coding = _pct(scores.get("frontiercode-2-0")) or _pct(scores.get("frontiercode")) or _pct(scores.get("scicode"))
+        agentic = (
+            _pct(scores.get("terminalbench-4-1"))
+            or _pct(scores.get("terminalbench-4-0"))
+            or _pct(scores.get("terminalbench-hard"))
+        )
+        hle = _pct(scores.get("hle-diamond")) or _pct(scores.get("humanitys-last-exam"))
+        gpqa = _pct(scores.get("gpqa-diamond")) or _pct(scores.get("gpqa"))
+        omni = _safe_float(m.get("omniscience"))
+
+        rel_obj = m.get("release") if isinstance(m.get("release"), dict) else {}
+        release_date = str(rel_obj.get("releaseDate") or m.get("releaseDate") or "")
+
+        entries.append(
+            {
+                "id": str(m.get("id") or cid),
+                "canonical_id": cid,
+                "name": name,
+                "vendor": vendor,
+                "creator": creator or vendor,
+                "tier": tier,
+                "intelligence": round(intel, 2),
+                "coding": coding,
+                "agentic": agentic,
+                "hle": hle,
+                "gpqa": gpqa,
+                "terminal_bench": agentic,
+                "mmmu_pro": omni,
+                "tps": _safe_float(m.get("outputSpeed")),
+                "price_blended": blended,
+                "open_weights": bool(m.get("isOpenWeights")),
+                "reasoning": bool(m.get("isReasoning")),
+                "deprecated": bool(m.get("deprecated")),
+                "release_date": release_date,
+            }
+        )
+
+    entries.sort(key=lambda x: x["intelligence"], reverse=True)
+    for idx, e in enumerate(entries, start=1):
+        e["rank"] = idx
+    return entries
+
+
+def _fetch_aa_maicarons_fallback() -> dict[str, Any]:
     latest = fetch_json(
         "https://raw.githubusercontent.com/Maicarons/artificial-analysis-leaderboards/main/data/latest.json"
     )
@@ -282,8 +386,117 @@ def fetch_aa_board() -> dict[str, Any]:
     return {"updated_at": updated_at, "entries": entries}
 
 
+def fetch_aa_board() -> dict[str, Any]:
+    """Fetch LIVE official Artificial Analysis leaderboard directly (fallback to mirror only on error)."""
+    try:
+        html = fetch_text("https://artificialanalysis.ai/leaderboards/models", timeout=25, retries=3)
+        entries = parse_aa_official_html(html)
+        if len(entries) >= 30:
+            today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            return {"updated_at": today, "entries": entries}
+    except Exception:
+        pass
+    return _fetch_aa_maicarons_fallback()
+
+
+def parse_seal_leaderboard_html(html: str) -> dict[str, Any]:
+    """Parse full leaderboard entries from Scale SEAL subpage Next.js RSC stream."""
+    rsc = _extract_next_rsc(html)
+    if not rsc:
+        return {"updated_at": "", "entries": []}
+    dec = json.JSONDecoder()
+    best_arr: list[dict[str, Any]] = []
+    pos = 0
+    for m_ent in re.finditer(r'"entries"\s*:\s*\[', rsc):
+        idx = m_ent.start()
+        if idx < pos:
+            continue
+        arr_start = rsc.find("[", idx)
+        try:
+            arr, end = dec.raw_decode(rsc, arr_start)
+            if (
+                isinstance(arr, list)
+                and len(arr) > len(best_arr)
+                and arr
+                and isinstance(arr[0], dict)
+                and "model" in arr[0]
+            ):
+                best_arr = arr
+            pos = end
+        except Exception:
+            pos = idx + 12
+
+    entries: list[dict[str, Any]] = []
+    latest_date = ""
+    seen: set[str] = set()
+    for r in best_arr:
+        raw_name = str(r.get("model") or "").replace("\n", " ").strip()
+        score = _safe_float(r.get("score"))
+        if not raw_name or score is None:
+            continue
+        dt = str(r.get("createdAt") or "")[:10]
+        if dt > latest_date:
+            latest_date = dt
+        company = str(r.get("company") or "")
+        cid, tier = canonicalize_model_name(raw_name)
+        dedup_k = f"{raw_name.lower()}|{score}"
+        if dedup_k in seen:
+            continue
+        seen.add(dedup_k)
+        entries.append(
+            {
+                "canonical_id": cid,
+                "name": raw_name.replace("*", "").strip(),
+                "vendor": infer_vendor(raw_name, company),
+                "company": company,
+                "tier": tier,
+                "score": round(score, 2),
+                "ci": _safe_float(r.get("confidenceInterval_upper")),
+                "date": dt,
+                "deprecated": bool(r.get("deprecated")),
+            }
+        )
+    entries.sort(key=lambda x: x["score"], reverse=True)
+    for idx, e in enumerate(entries, start=1):
+        e["rank"] = idx
+    return {"updated_at": latest_date, "entries": entries}
+
+
+def fetch_seal_hle_board() -> dict[str, Any]:
+    """Fetch Scale SEAL Humanity's Last Exam (Diamond) + MultiChallenge live frontier benchmarks."""
+    hle_html = fetch_text("https://scale.com/leaderboard/hle-diamond", timeout=22, retries=3)
+    hle = parse_seal_leaderboard_html(hle_html)
+    mc_entries: list[dict[str, Any]] = []
+    try:
+        mc_html = fetch_text("https://scale.com/leaderboard/multichallenge", timeout=20, retries=2)
+        mc = parse_seal_leaderboard_html(mc_html)
+        mc_entries = mc["entries"]
+    except Exception:
+        mc_entries = []
+
+    mc_by_cid = {}
+    for e in mc_entries:
+        cid = e["canonical_id"]
+        if cid and (cid not in mc_by_cid or e["score"] > mc_by_cid[cid]):
+            mc_by_cid[cid] = e["score"]
+    for e in hle["entries"]:
+        if e["canonical_id"] in mc_by_cid:
+            e["multichallenge"] = mc_by_cid[e["canonical_id"]]
+
+    return {
+        "updated_at": hle["updated_at"],
+        "entries": hle["entries"],
+        "multichallenge": mc_entries,
+    }
+
+
+def fetch_swe_atlas_board() -> dict[str, Any]:
+    """Fetch Scale SEAL SWE Atlas live 2026 software engineering agent benchmark."""
+    html = fetch_text("https://scale.com/leaderboard/swe-atlas", timeout=22, retries=3)
+    return parse_seal_leaderboard_html(html)
+
+
 def _fetch_hf_parquet_rows(config: str) -> list[dict[str, Any]] | None:
-    """Fast path when pyarrow is installed (GitHub Actions): read single parquet file."""
     try:
         import pyarrow.parquet as pq  # type: ignore
     except ImportError:
@@ -297,7 +510,6 @@ def _fetch_hf_parquet_rows(config: str) -> list[dict[str, Any]] | None:
 def _fetch_hf_dataset_api_rows(
     config: str, stop_after_overall: bool = True, max_rows: int = 300
 ) -> list[dict[str, Any]]:
-    """Fast pure-stdlib fallback via HuggingFace datasets-server /rows API (~2s/page)."""
     rows: list[dict[str, Any]] = []
     offset = 0
     page_size = 100
@@ -328,7 +540,9 @@ def _fetch_hf_dataset_api_rows(
     return rows
 
 
-def _parse_arena_rows(rows: list[dict[str, Any]], target_category: str | None = "overall") -> tuple[str, list[dict[str, Any]]]:
+def _parse_arena_rows(
+    rows: list[dict[str, Any]], target_category: str | None = "overall"
+) -> tuple[str, list[dict[str, Any]]]:
     entries: list[dict[str, Any]] = []
     latest_date = ""
     seen: set[str] = set()
@@ -394,12 +608,13 @@ def fetch_lmarena_board() -> dict[str, Any]:
         if cid in hard_by_cid:
             e["hard_elo"] = hard_by_cid[cid]
 
+    webdev_date = ""
     webdev_entries: list[dict[str, Any]] = []
     try:
         wd_rows = _fetch_hf_parquet_rows("webdev") or _fetch_hf_dataset_api_rows(
             "webdev", stop_after_overall=True, max_rows=100
         )
-        _, webdev_entries = _parse_arena_rows(wd_rows, target_category="overall")
+        webdev_date, webdev_entries = _parse_arena_rows(wd_rows, target_category="overall")
     except Exception:
         webdev_entries = []
 
@@ -412,130 +627,19 @@ def fetch_lmarena_board() -> dict[str, Any]:
     except Exception:
         vision_entries = []
 
+    latest_date = max(text_date, webdev_date)
     return {
-        "updated_at": text_date,
+        "updated_at": latest_date,
+        "text_updated_at": text_date,
+        "webdev_updated_at": webdev_date,
         "entries": text_overall,
         "webdev": webdev_entries,
         "vision": vision_entries,
     }
 
 
-def fetch_livebench_board() -> dict[str, Any]:
-    """Auto-discover newest LiveBench table_*.csv & categories_*.json from official repo."""
-    latest_tag = "2026_06_25"
-    try:
-        listing = fetch_json(
-            "https://api.github.com/repos/livebench/livebench.github.io/contents/public",
-            timeout=15,
-        )
-        tags = []
-        for f in listing:
-            m = re.fullmatch(r"table_(\d{4}_\d{2}_\d{2})\.csv", str(f.get("name") or ""))
-            if m:
-                tags.append(m.group(1))
-        if tags:
-            latest_tag = sorted(tags)[-1]
-    except Exception:
-        pass
-
-    base = "https://raw.githubusercontent.com/livebench/livebench.github.io/main/public"
-    csv_text = fetch_text(f"{base}/table_{latest_tag}.csv", timeout=20)
-    try:
-        categories = fetch_json(f"{base}/categories_{latest_tag}.json", timeout=15)
-    except Exception:
-        categories = {}
-
-    reader = csv.DictReader(io.StringIO(csv_text))
-    entries: list[dict[str, Any]] = []
-    for row in reader:
-        model_name = (row.get("model") or "").strip()
-        if not model_name:
-            continue
-        task_scores: dict[str, float] = {}
-        for k, v in row.items():
-            if k == "model":
-                continue
-            fv = _safe_float(v)
-            if fv is not None:
-                task_scores[k] = fv
-        if not task_scores:
-            continue
-
-        cat_avgs: dict[str, float] = {}
-        if isinstance(categories, dict) and categories:
-            for cat_name, tasks in categories.items():
-                if not isinstance(tasks, list):
-                    continue
-                vals = [task_scores[t] for t in tasks if t in task_scores]
-                if vals:
-                    cat_avgs[cat_name] = round(sum(vals) / len(vals), 2)
-        global_avg = (
-            round(sum(cat_avgs.values()) / len(cat_avgs), 2)
-            if cat_avgs
-            else round(sum(task_scores.values()) / len(task_scores), 2)
-        )
-        cid, tier = canonicalize_model_name(model_name)
-        entries.append(
-            {
-                "canonical_id": cid,
-                "name": model_name,
-                "vendor": infer_vendor(model_name),
-                "tier": tier,
-                "global_avg": global_avg,
-                "categories": cat_avgs,
-            }
-        )
-    entries.sort(key=lambda x: x["global_avg"], reverse=True)
-    for idx, e in enumerate(entries, start=1):
-        e["rank"] = idx
-    return {"updated_at": latest_tag.replace("_", "-"), "entries": entries}
-
-
-def fetch_swebench_board() -> dict[str, Any]:
-    """Fetch official SWE-bench Verified leaderboard JSON."""
-    data = fetch_json(
-        "https://raw.githubusercontent.com/SWE-bench/swe-bench.github.io/master/data/leaderboards.json",
-        timeout=20,
-    )
-    verified_results: list[dict[str, Any]] = []
-    for lb in data.get("leaderboards", []):
-        if str(lb.get("name") or "").lower() == "verified":
-            verified_results = lb.get("results") or []
-            break
-
-    entries: list[dict[str, Any]] = []
-    latest_date = ""
-    for r in verified_results:
-        resolved = _safe_float(r.get("resolved"))
-        agent_model = str(r.get("name") or "").strip()
-        if resolved is None or not agent_model:
-            continue
-        date_str = str(r.get("date") or "")
-        if date_str > latest_date:
-            latest_date = date_str
-        base_model = extract_swebench_base_model(agent_model)
-        cid, _ = canonicalize_model_name(base_model)
-        entries.append(
-            {
-                "canonical_id": cid,
-                "agent_model": agent_model,
-                "base_model": base_model,
-                "vendor": infer_vendor(base_model, agent_model),
-                "resolved": round(resolved, 2),
-                "date": date_str,
-                "open_weights": bool(r.get("os_model")),
-            }
-        )
-    entries.sort(key=lambda x: x["resolved"], reverse=True)
-    for idx, e in enumerate(entries, start=1):
-        e["rank"] = idx
-    return {"updated_at": latest_date, "entries": entries}
-
-
 def build_composite(boards: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
-    """Align models across 4 boards, normalize P10->Max, and compute weighted composite."""
-    # 1. Deduplicate per board by canonical_id (taking peak score per canonical model)
-    # Keep deprecated AA entries for cross-board joins, but compute P10-Max on active models only.
+    """Align models across 4 live 2026 boards (AA, LMArena Text/WebDev, SEAL HLE, SWE Atlas)."""
     aa_map: dict[str, dict[str, Any]] = {}
     aa_active_cids: set[str] = set()
     for e in (boards.get("aa") or {}).get("entries", []):
@@ -552,22 +656,25 @@ def build_composite(boards: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         ):
             aa_map[cid] = {**e, "canonical_id": cid, "intelligence": score, "deprecated": is_dep}
 
-    arena_map: dict[str, dict[str, Any]] = {}
+    arena_text_map: dict[str, dict[str, Any]] = {}
     for e in (boards.get("lmarena_text") or {}).get("entries", []):
         cid = e.get("canonical_id") or canonicalize_model_name(e.get("name", ""))[0]
         elo = _safe_float(e.get("elo"))
         if not cid or elo is None:
             continue
-        prev = arena_map.get(cid)
+        prev = arena_text_map.get(cid)
         if prev is None or elo > prev["elo"]:
-            arena_map[cid] = {**e, "canonical_id": cid, "elo": elo}
+            arena_text_map[cid] = {**e, "canonical_id": cid, "elo": elo}
 
-    webdev_by_cid: dict[str, float] = {}
+    webdev_map: dict[str, dict[str, Any]] = {}
     for e in (boards.get("lmarena_webdev") or {}).get("entries", []):
         cid = e.get("canonical_id") or canonicalize_model_name(e.get("name", ""))[0]
         elo = _safe_float(e.get("elo"))
-        if cid and elo is not None and (cid not in webdev_by_cid or elo > webdev_by_cid[cid]):
-            webdev_by_cid[cid] = elo
+        if not cid or elo is None:
+            continue
+        prev = webdev_map.get(cid)
+        if prev is None or elo > prev["elo"]:
+            webdev_map[cid] = {**e, "canonical_id": cid, "elo": elo}
 
     vision_by_cid: dict[str, float] = {}
     for e in (boards.get("lmarena_vision") or {}).get("entries", []):
@@ -576,46 +683,52 @@ def build_composite(boards: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         if cid and elo is not None and (cid not in vision_by_cid or elo > vision_by_cid[cid]):
             vision_by_cid[cid] = elo
 
-    lb_map: dict[str, dict[str, Any]] = {}
-    for e in (boards.get("livebench") or {}).get("entries", []):
+    hle_map: dict[str, dict[str, Any]] = {}
+    for e in (boards.get("seal_hle") or {}).get("entries", []):
         cid = e.get("canonical_id") or canonicalize_model_name(e.get("name", ""))[0]
-        avg = _safe_float(e.get("global_avg"))
-        if not cid or avg is None:
+        sc = _safe_float(e.get("score"))
+        if not cid or sc is None:
             continue
-        prev = lb_map.get(cid)
-        if prev is None or avg > prev["global_avg"]:
-            lb_map[cid] = {**e, "canonical_id": cid, "global_avg": avg}
+        prev = hle_map.get(cid)
+        if prev is None or sc > prev["score"]:
+            hle_map[cid] = {**e, "canonical_id": cid, "score": sc}
+
+    mc_by_cid: dict[str, float] = {}
+    for e in (boards.get("seal_mc") or {}).get("entries", []):
+        cid = e.get("canonical_id") or canonicalize_model_name(e.get("name", ""))[0]
+        sc = _safe_float(e.get("score"))
+        if cid and sc is not None and (cid not in mc_by_cid or sc > mc_by_cid[cid]):
+            mc_by_cid[cid] = sc
 
     swe_map: dict[str, dict[str, Any]] = {}
-    for e in (boards.get("swebench") or {}).get("entries", []):
-        base = e.get("base_model") or extract_swebench_base_model(e.get("agent_model", ""))
-        cid = e.get("canonical_id") or canonicalize_model_name(base)[0]
-        res = _safe_float(e.get("resolved"))
-        if not cid or res is None:
+    for e in (boards.get("swe_atlas") or {}).get("entries", []):
+        cid = e.get("canonical_id") or canonicalize_model_name(e.get("name", ""))[0]
+        sc = _safe_float(e.get("score"))
+        if not cid or sc is None:
             continue
         prev = swe_map.get(cid)
-        if prev is None or res > prev["resolved"]:
-            swe_map[cid] = {**e, "canonical_id": cid, "base_model": base, "resolved": res}
+        if prev is None or sc > prev["score"]:
+            swe_map[cid] = {**e, "canonical_id": cid, "score": sc}
 
-    # 2. P10-Max normalization per board (AA uses active non-deprecated pool as reference)
     aa_norm = normalize_p10_max(
         {k: v["intelligence"] for k, v in aa_map.items()},
         reference_keys=aa_active_cids or None,
     )
-    arena_norm = normalize_p10_max({k: v["elo"] for k, v in arena_map.items()})
-    lb_norm = normalize_p10_max({k: v["global_avg"] for k, v in lb_map.items()})
-    swe_norm = normalize_p10_max({k: v["resolved"] for k, v in swe_map.items()})
+    arena_text_norm = normalize_p10_max({k: v["elo"] for k, v in arena_text_map.items()})
+    arena_webdev_norm = normalize_p10_max({k: v["elo"] for k, v in webdev_map.items()})
+    hle_norm = normalize_p10_max({k: v["score"] for k, v in hle_map.items()})
+    swe_norm = normalize_p10_max({k: v["score"] for k, v in swe_map.items()})
 
-    # 3. Assign deduplicated ranks per board
     def _rank_map(d: dict[str, float]) -> dict[str, int]:
         return {k: idx for idx, (k, _) in enumerate(sorted(d.items(), key=lambda x: x[1], reverse=True), start=1)}
 
     aa_ranks = _rank_map({k: v["intelligence"] for k, v in aa_map.items()})
-    arena_ranks = _rank_map({k: v["elo"] for k, v in arena_map.items()})
-    lb_ranks = _rank_map({k: v["global_avg"] for k, v in lb_map.items()})
-    swe_ranks = _rank_map({k: v["resolved"] for k, v in swe_map.items()})
+    arena_text_ranks = _rank_map({k: v["elo"] for k, v in arena_text_map.items()})
+    arena_webdev_ranks = _rank_map({k: v["elo"] for k, v in webdev_map.items()})
+    hle_ranks = _rank_map({k: v["score"] for k, v in hle_map.items()})
+    swe_ranks = _rank_map({k: v["score"] for k, v in swe_map.items()})
 
-    all_cids = set(aa_map) | set(arena_map) | set(lb_map) | set(swe_map)
+    all_cids = set(aa_map) | set(arena_text_map) | set(webdev_map) | set(hle_map) | set(swe_map)
     composite: list[dict[str, Any]] = []
 
     for cid in all_cids:
@@ -625,8 +738,9 @@ def build_composite(boards: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         tags: list[str] = []
 
         aa = aa_map.get(cid)
-        ar = arena_map.get(cid)
-        lb = lb_map.get(cid)
+        ar = arena_text_map.get(cid)
+        wd = webdev_map.get(cid)
+        hl = hle_map.get(cid)
         sw = swe_map.get(cid)
 
         if aa:
@@ -651,65 +765,82 @@ def build_composite(boards: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
             if aa.get("open_weights"):
                 tags.append("开源")
 
-        if ar:
-            n = arena_norm[cid]
+        if ar or wd:
+            if ar:
+                n = arena_text_norm[cid]
+                score_val = round(ar["elo"], 1)
+                rank_val = arena_text_ranks[cid]
+                sub_mode = "text"
+            else:
+                assert wd is not None
+                n = arena_webdev_norm[cid]
+                score_val = round(wd["elo"], 1)
+                rank_val = arena_webdev_ranks[cid]
+                sub_mode = "webdev"
             weighted_sum += n * BOARD_WEIGHTS["lmarena"]
             weight_total += BOARD_WEIGHTS["lmarena"]
             board_scores["lmarena"] = {
-                "score": round(ar["elo"], 1),
+                "score": score_val,
                 "norm": n,
-                "rank": arena_ranks[cid],
-                "ci": ar.get("ci"),
-                "votes": ar.get("votes"),
-                "coding_elo": ar.get("coding_elo"),
-                "hard_elo": ar.get("hard_elo"),
-                "webdev_elo": webdev_by_cid.get(cid),
+                "rank": rank_val,
+                "sub_mode": sub_mode,
+                "ci": (ar or wd).get("ci"),
+                "votes": (ar or wd).get("votes"),
+                "coding_elo": ar.get("coding_elo") if ar else None,
+                "hard_elo": ar.get("hard_elo") if ar else None,
+                "webdev_elo": wd["elo"] if wd else None,
                 "vision_elo": vision_by_cid.get(cid),
             }
 
-        if lb:
-            n = lb_norm[cid]
-            weighted_sum += n * BOARD_WEIGHTS["livebench"]
-            weight_total += BOARD_WEIGHTS["livebench"]
+        if hl:
+            n = hle_norm[cid]
+            weighted_sum += n * BOARD_WEIGHTS["seal_hle"]
+            weight_total += BOARD_WEIGHTS["seal_hle"]
+            cats: dict[str, float] = {"HLE-Diamond": round(hl["score"], 2)}
+            mc_val = hl.get("multichallenge") or mc_by_cid.get(cid)
+            if mc_val is not None:
+                cats["MultiChallenge"] = round(float(mc_val), 2)
             board_scores["livebench"] = {
-                "score": round(lb["global_avg"], 2),
+                "score": round(hl["score"], 2),
                 "norm": n,
-                "rank": lb_ranks[cid],
-                "categories": lb.get("categories") or {},
+                "rank": hle_ranks[cid],
+                "categories": cats,
             }
 
         if sw:
             n = swe_norm[cid]
-            weighted_sum += n * BOARD_WEIGHTS["swebench"]
-            weight_total += BOARD_WEIGHTS["swebench"]
+            weighted_sum += n * BOARD_WEIGHTS["swe_atlas"]
+            weight_total += BOARD_WEIGHTS["swe_atlas"]
             board_scores["swebench"] = {
-                "score": round(sw["resolved"], 2),
+                "score": round(sw["score"], 2),
                 "norm": n,
                 "rank": swe_ranks[cid],
-                "agent_model": sw.get("agent_model") or "",
+                "agent_model": sw.get("name") or "",
                 "date": sw.get("date") or "",
             }
 
         if weight_total <= 0:
             continue
 
-        # Choose clean display name (prefer LMArena -> AA without effort paren -> LiveBench -> SWE)
         display_name = ""
-        if ar:
-            display_name = _PAREN_RE.sub("", ar["name"]).strip() or ar["name"]
-        elif aa:
+        if aa:
             display_name = _PAREN_RE.sub("", aa["name"]).strip() or aa["name"]
             if "[non-reasoning]" in cid and "non-reasoning" not in display_name.lower():
                 display_name = f"{display_name} (Non-reasoning)"
-        elif lb:
-            display_name = lb["name"]
+        elif ar:
+            display_name = _PAREN_RE.sub("", ar["name"]).strip() or ar["name"]
+        elif wd:
+            display_name = _PAREN_RE.sub("", wd["name"]).strip() or wd["name"]
+        elif hl:
+            display_name = re.sub(r"\b(high|xhigh|max|medium|low)\b", "", hl["name"], flags=re.IGNORECASE).strip()
         elif sw:
-            display_name = sw["base_model"]
+            display_name = _PAREN_RE.sub("", sw["name"]).strip()
 
         vendor = (
             (aa and aa.get("vendor"))
             or (ar and ar.get("vendor"))
-            or (lb and lb.get("vendor"))
+            or (wd and wd.get("vendor"))
+            or (hl and hl.get("vendor"))
             or (sw and sw.get("vendor"))
             or infer_vendor(display_name)
         )
@@ -719,16 +850,27 @@ def build_composite(boards: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
         aa_tier = ""
         if aa:
             aa_tier = aa.get("tier") or canonicalize_model_name(aa.get("name", ""))[1]
-        release_date = (aa and aa.get("release_date")) or (ar and ar.get("publish_date")) or (sw and sw.get("date")) or ""
+        release_date = (
+            (aa and aa.get("release_date"))
+            or (ar and ar.get("publish_date"))
+            or (wd and wd.get("publish_date"))
+            or (hl and hl.get("date"))
+            or (sw and sw.get("date"))
+            or ""
+        )
+
+        # Pure score-based ranking across fresh official boards; small confidence bonus for multi-board ties
+        raw_comp = round(weighted_sum / weight_total, 2)
+        is_dep_only = bool(aa.get("deprecated")) if (aa and len(board_scores) == 1) else False
 
         composite.append(
             {
                 "canonical_id": cid,
                 "display_name": display_name,
                 "vendor": vendor,
-                "composite_score": round(weighted_sum / weight_total, 2),
+                "composite_score": raw_comp,
                 "coverage": len(board_scores),
-                "deprecated": bool(aa.get("deprecated")) if (aa and len(board_scores) == 1) else False,
+                "deprecated": is_dep_only,
                 "aa_deprecated": bool(aa.get("deprecated")) if aa else False,
                 "aa_tier": aa_tier,
                 "release_date": release_date,
@@ -737,9 +879,13 @@ def build_composite(boards: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
             }
         )
 
-    # Sort multi-board models (>=2 boards) ahead of single-board models, then by composite_score desc
     composite.sort(
-        key=lambda x: (1 if x["coverage"] >= 2 else 0, x["composite_score"], x["coverage"]),
+        key=lambda x: (
+            0 if x["deprecated"] else 1,
+            1 if x["coverage"] >= 2 else 0,
+            x["composite_score"],
+            x["coverage"],
+        ),
         reverse=True,
     )
     for idx, item in enumerate(composite, start=1):

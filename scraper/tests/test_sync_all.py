@@ -14,22 +14,21 @@ class TestSyncAll(unittest.TestCase):
             prev_dir.mkdir()
             out_dir.mkdir()
 
-            # Seed prior good snapshot
             prev_lb = {
                 "updated_at": "2026-12-08T10:00:00Z",
                 "boards_meta": {
                     "aa": {"updated_at": "2026-12-08"},
                     "lmarena": {"updated_at": "2026-12-08"},
-                    "livebench": {"updated_at": "2026-06-25"},
-                    "swebench": {"updated_at": "2026-12-05"},
+                    "seal_hle": {"updated_at": "2026-11-24"},
+                    "swe_atlas": {"updated_at": "2026-11-23"},
                 },
                 "boards": {
-                    "aa": [{"name": "Gemini 4 Argon (High)", "canonical_id": "gemini 4 argon", "vendor": "Google", "intelligence": 52.5, "deprecated": False}],
-                    "lmarena_text": [{"name": "Gemini 4 Argon (High)", "canonical_id": "gemini 4 argon", "vendor": "Google", "elo": 1527.0, "rank": 1}],
+                    "aa": [{"name": "Gemini 4 Neon (Xhigh)", "canonical_id": "gemini 4 neon", "vendor": "Google", "intelligence": 61.5, "deprecated": False}],
+                    "lmarena_text": [{"name": "Gemini 4 Neon (High)", "canonical_id": "gemini 4 neon", "vendor": "Google", "elo": 1522.9, "rank": 1}],
                     "lmarena_webdev": [],
                     "lmarena_vision": [],
-                    "livebench": [{"name": "Old LB Model", "canonical_id": "old lb model", "vendor": "Other", "global_avg": 75.0}],
-                    "swebench": [{"agent_model": "Agent + Gemini 4 Argon", "base_model": "Gemini 4 Argon", "canonical_id": "gemini 4 argon", "vendor": "Google", "resolved": 78.0, "date": "2026-12-05"}],
+                    "seal_hle": [{"name": "Old SEAL Model", "canonical_id": "old seal model", "vendor": "Other", "score": 65.0}],
+                    "swe_atlas": [{"name": "Gemini 4 Neon (Antigravity CLI)", "canonical_id": "gemini 4 neon", "vendor": "Google", "score": 72.0, "date": "2026-11-23"}],
                 },
             }
             prev_news = {
@@ -78,21 +77,21 @@ class TestSyncAll(unittest.TestCase):
             def ok_aa():
                 return {
                     "updated_at": "2026-12-09",
-                    "entries": [{"name": "Gemini 4 Argon (High)", "canonical_id": "gemini 4 argon", "vendor": "Google", "intelligence": 53.0, "deprecated": False}],
+                    "entries": [{"name": "Gemini 4 Neon (Xhigh)", "canonical_id": "gemini 4 neon", "vendor": "Google", "intelligence": 61.6, "deprecated": False}],
                 }
 
             def ok_arena():
                 return {
-                    "updated_at": "2026-12-09",
-                    "entries": [{"name": "Gemini 4 Argon (High)", "canonical_id": "gemini 4 argon", "vendor": "Google", "elo": 1530.0, "rank": 1}],
+                    "updated_at": "2026-12-08",
+                    "entries": [{"name": "Gemini 4 Neon (High)", "canonical_id": "gemini 4 neon", "vendor": "Google", "elo": 1522.9, "rank": 1}],
                     "webdev": [],
                     "vision": [],
                 }
 
             def ok_swe():
                 return {
-                    "updated_at": "2026-12-09",
-                    "entries": [{"agent_model": "Agent + Gemini 4 Argon", "base_model": "Gemini 4 Argon", "canonical_id": "gemini 4 argon", "vendor": "Google", "resolved": 79.0, "date": "2026-12-09"}],
+                    "updated_at": "2026-11-23",
+                    "entries": [{"name": "Gemini 4 Neon (Antigravity CLI)", "canonical_id": "gemini 4 neon", "vendor": "Google", "score": 72.0, "date": "2026-11-23"}],
                 }
 
             fake_news_sources = [
@@ -132,8 +131,8 @@ class TestSyncAll(unittest.TestCase):
                 board_fetchers={
                     "aa": ok_aa,
                     "lmarena": ok_arena,
-                    "livebench": fail_board,
-                    "swebench": ok_swe,
+                    "seal_hle": fail_board,
+                    "swe_atlas": ok_swe,
                 },
                 news_sources=fake_news_sources,
                 news_fetcher=fake_fetch_news,
@@ -143,14 +142,12 @@ class TestSyncAll(unittest.TestCase):
             lb_out = json.loads((out_dir / "leaderboards.json").read_text(encoding="utf-8"))
             news_out = json.loads((out_dir / "news.json").read_text(encoding="utf-8"))
 
-            # LiveBench failed -> carried forward previous entry & marked cached_fallback
-            self.assertEqual(meta["leaderboards"]["livebench"]["status"], "cached_fallback")
-            self.assertEqual(len(lb_out["boards"]["livebench"]), 1)
-            self.assertEqual(lb_out["boards"]["livebench"][0]["name"], "Old LB Model")
+            self.assertEqual(meta["leaderboards"]["seal_hle"]["status"], "cached_fallback")
+            self.assertEqual(len(lb_out["boards"]["seal_hle"]), 1)
+            self.assertEqual(lb_out["boards"]["seal_hle"][0]["name"], "Old SEAL Model")
             self.assertEqual(meta["leaderboards"]["aa"]["status"], "ok")
             self.assertGreaterEqual(len(lb_out["composite"]), 1)
 
-            # Failing & empty news sources carried forward prior items instead of wiping
             self.assertEqual(meta["news_sources"]["src_fail"]["status"], "cached_fallback")
             self.assertEqual(meta["news_sources"]["src_empty"]["status"], "cached_fallback")
             self.assertEqual(meta["news_sources"]["src_ok"]["status"], "ok")
