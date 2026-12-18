@@ -4,16 +4,14 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Pulse waveform -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M24,58 L37,58 L44,36 L53,72 L62,45 L69,58 L84,58"
-        android:strokeColor="#FFFFFF"
+        android:pathData="M26,56 L38,56 L45,35 L54,71 L62,44 L69,56 L82,56"
+        android:strokeColor="#FAF8F4"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:strokeWidth="6.5" />
-    <!-- Spark dot -->
+        android:strokeWidth="6.2" />
     <path
-        android:fillColor="#A5F3FC"
-        android:pathData="M78,30 L80.5,35.5 L86,38 L80.5,40.5 L78,46 L75.5,40.5 L70,38 L75.5,35.5 Z" />
+        android:fillColor="#D45B42"
+        android:pathData="M79,34 A4.5,4.5 0 1,0 79,43 A4.5,4.5 0 1,0 79,34 Z" />
 </vector>

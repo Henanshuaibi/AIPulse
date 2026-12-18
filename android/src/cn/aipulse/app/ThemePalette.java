@@ -1,12 +1,24 @@
 package cn.aipulse.app;
 
+import android.app.AlertDialog;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.graphics.Color;
+import android.graphics.PorterDuff;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
+import android.text.TextWatcher;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.Window;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 public final class ThemePalette {
@@ -14,15 +26,19 @@ public final class ThemePalette {
     public final boolean dark;
     public final int bg;
     public final int surface;
+    public final int surfaceElevated;
     public final int surfaceAlt;
     public final int navBg;
     public final int border;
+    public final int borderStrong;
     public final int textMain;
     public final int textSub;
     public final int textMuted;
     public final int accent;
     public final int accentSoft;
     public final int accentText;
+    public final int inkActiveBg;
+    public final int inkActiveFg;
     public final int green;
     public final int greenSoft;
     public final int amber;
@@ -34,43 +50,51 @@ public final class ThemePalette {
     private ThemePalette(boolean dark) {
         this.dark = dark;
         if (dark) {
-            bg = Color.parseColor("#0B1120");
-            surface = Color.parseColor("#131C31");
-            surfaceAlt = Color.parseColor("#1B263E");
-            navBg = Color.parseColor("#0F172A");
-            border = Color.parseColor("#24324D");
-            textMain = Color.parseColor("#F1F5F9");
-            textSub = Color.parseColor("#94A3B8");
-            textMuted = Color.parseColor("#64748B");
-            accent = Color.parseColor("#3B82F6");
-            accentSoft = Color.parseColor("#1E3A5F");
-            accentText = Color.parseColor("#93C5FD");
-            green = Color.parseColor("#34D399");
-            greenSoft = Color.parseColor("#064E3B");
-            amber = Color.parseColor("#FBBF24");
-            amberSoft = Color.parseColor("#451A03");
-            red = Color.parseColor("#F87171");
-            redSoft = Color.parseColor("#450A0A");
-            barTrack = Color.parseColor("#24324D");
+            bg = Color.parseColor("#131210");
+            surface = Color.parseColor("#131210");
+            surfaceElevated = Color.parseColor("#1B1916");
+            surfaceAlt = Color.parseColor("#22201C");
+            navBg = Color.parseColor("#131210");
+            border = Color.parseColor("#2A2722");
+            borderStrong = Color.parseColor("#3F3A32");
+            textMain = Color.parseColor("#F2EFE9");
+            textSub = Color.parseColor("#BDB7AC");
+            textMuted = Color.parseColor("#857F74");
+            accent = Color.parseColor("#DF6B52");
+            accentSoft = Color.parseColor("#2F1D18");
+            accentText = Color.parseColor("#EA8A74");
+            inkActiveBg = Color.parseColor("#F2EFE9");
+            inkActiveFg = Color.parseColor("#131210");
+            green = Color.parseColor("#6FAF8B");
+            greenSoft = Color.parseColor("#192920");
+            amber = Color.parseColor("#D4A154");
+            amberSoft = Color.parseColor("#2B2214");
+            red = Color.parseColor("#D97777");
+            redSoft = Color.parseColor("#2C1A1A");
+            barTrack = Color.parseColor("#2B2823");
         } else {
-            bg = Color.parseColor("#F4F6FB");
-            surface = Color.parseColor("#FFFFFF");
-            surfaceAlt = Color.parseColor("#EEF2F9");
-            navBg = Color.parseColor("#FFFFFF");
-            border = Color.parseColor("#E2E8F0");
-            textMain = Color.parseColor("#0F172A");
-            textSub = Color.parseColor("#475569");
-            textMuted = Color.parseColor("#94A3B8");
-            accent = Color.parseColor("#2563EB");
-            accentSoft = Color.parseColor("#DBEAFE");
-            accentText = Color.parseColor("#1D4ED8");
-            green = Color.parseColor("#059669");
-            greenSoft = Color.parseColor("#D1FAE5");
-            amber = Color.parseColor("#B45309");
-            amberSoft = Color.parseColor("#FEF3C7");
-            red = Color.parseColor("#DC2626");
-            redSoft = Color.parseColor("#FEE2E2");
-            barTrack = Color.parseColor("#E2E8F0");
+            bg = Color.parseColor("#FAF8F4");
+            surface = Color.parseColor("#FAF8F4");
+            surfaceElevated = Color.parseColor("#FFFFFF");
+            surfaceAlt = Color.parseColor("#EFECE4");
+            navBg = Color.parseColor("#FAF8F4");
+            border = Color.parseColor("#E4DFD5");
+            borderStrong = Color.parseColor("#C9C2B5");
+            textMain = Color.parseColor("#171614");
+            textSub = Color.parseColor("#4D4942");
+            textMuted = Color.parseColor("#6F6A61");
+            accent = Color.parseColor("#B8432E");
+            accentSoft = Color.parseColor("#F5E6E2");
+            accentText = Color.parseColor("#9E3623");
+            inkActiveBg = Color.parseColor("#171614");
+            inkActiveFg = Color.parseColor("#FAF8F4");
+            green = Color.parseColor("#2F6F4E");
+            greenSoft = Color.parseColor("#E5EFE9");
+            amber = Color.parseColor("#9A6318");
+            amberSoft = Color.parseColor("#F4ECDC");
+            red = Color.parseColor("#A63434");
+            redSoft = Color.parseColor("#F4E4E4");
+            barTrack = Color.parseColor("#E5E0D6");
         }
     }
 
@@ -99,101 +123,183 @@ public final class ThemePalette {
         return d;
     }
 
-    public int[] vendorBadgeColors(String vendor) {
-        if ("Google".equalsIgnoreCase(vendor)) {
-            return dark
-                    ? new int[]{Color.parseColor("#172E54"), Color.parseColor("#60A5FA")}
-                    : new int[]{Color.parseColor("#DBEAFE"), Color.parseColor("#1D4ED8")};
-        }
-        if ("Anthropic".equalsIgnoreCase(vendor)) {
-            return dark
-                    ? new int[]{Color.parseColor("#432515"), Color.parseColor("#FDBA74")}
-                    : new int[]{Color.parseColor("#FFEDD5"), Color.parseColor("#C2410C")};
-        }
-        if ("OpenAI".equalsIgnoreCase(vendor)) {
-            return dark
-                    ? new int[]{Color.parseColor("#0B3B2E"), Color.parseColor("#6EE7B7")}
-                    : new int[]{Color.parseColor("#D1FAE5"), Color.parseColor("#047857")};
-        }
-        if ("DeepSeek".equalsIgnoreCase(vendor)) {
-            return dark
-                    ? new int[]{Color.parseColor("#2E1A54"), Color.parseColor("#C4B5FD")}
-                    : new int[]{Color.parseColor("#EDE9FE"), Color.parseColor("#6D28D9")};
-        }
-        if ("Meta".equalsIgnoreCase(vendor)) {
-            return dark
-                    ? new int[]{Color.parseColor("#0E3247"), Color.parseColor("#7DD3FC")}
-                    : new int[]{Color.parseColor("#E0F2FE"), Color.parseColor("#0369A1")};
-        }
-        if ("xAI".equalsIgnoreCase(vendor)) {
-            return dark
-                    ? new int[]{Color.parseColor("#27272A"), Color.parseColor("#E4E4E7")}
-                    : new int[]{Color.parseColor("#E4E4E7"), Color.parseColor("#18181B")};
-        }
-        if ("Qwen".equalsIgnoreCase(vendor)) {
-            return dark
-                    ? new int[]{Color.parseColor("#3B1B47"), Color.parseColor("#F0ABFC")}
-                    : new int[]{Color.parseColor("#FAE8FF"), Color.parseColor("#A21CAF")};
-        }
-        return new int[]{surfaceAlt, textSub};
+    public static void applyTabular(TextView tv) {
+        tv.setFontFeatureSettings("tnum");
     }
 
-    public LinearLayout makeCard(Context ctx, int padHDp, int padVDp) {
-        LinearLayout card = new LinearLayout(ctx);
-        card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(roundedStrokeBg(ctx, surface, border, 0.8f, 14));
-        card.setPadding(dp(ctx, padHDp), dp(ctx, padVDp), dp(ctx, padHDp), dp(ctx, padVDp));
-        return card;
+    public static void applyRipple(Context ctx, View view, boolean borderless) {
+        TypedValue tv = new TypedValue();
+        int attr = borderless
+                ? android.R.attr.selectableItemBackgroundBorderless
+                : android.R.attr.selectableItemBackground;
+        if (ctx.getTheme().resolveAttribute(attr, tv, true) && tv.resourceId != 0) {
+            Drawable d = ctx.getDrawable(tv.resourceId);
+            if (d != null) {
+                view.setForeground(d);
+            }
+        }
     }
 
-    public TextView makePill(Context ctx, String text, int bgColor, int fgColor, float textSp) {
+    public View makeDivider(Context ctx, int color, float heightDp, int marginHDp) {
+        View v = new View(ctx);
+        v.setBackgroundColor(color);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(1, dp(ctx, heightDp)));
+        if (marginHDp > 0) {
+            int m = dp(ctx, marginHDp);
+            lp.leftMargin = m;
+            lp.rightMargin = m;
+        }
+        v.setLayoutParams(lp);
+        return v;
+    }
+
+    public View makeDot(Context ctx, int sizeDp, int color) {
+        View v = new View(ctx);
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(color);
+        v.setBackground(d);
+        int px = dp(ctx, sizeDp);
+        v.setLayoutParams(new LinearLayout.LayoutParams(px, px));
+        return v;
+    }
+
+    public ImageView makeTintedIcon(Context ctx, int resId, int sizeDp, int color) {
+        ImageView iv = new ImageView(ctx);
+        iv.setImageResource(resId);
+        iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        iv.setColorFilter(color, PorterDuff.Mode.SRC_IN);
+        int px = dp(ctx, sizeDp);
+        iv.setLayoutParams(new LinearLayout.LayoutParams(px, px));
+        return iv;
+    }
+
+    public LinearLayout makeUnderlineTab(Context ctx, String text, boolean selected, float textSp) {
+        LinearLayout tab = new LinearLayout(ctx);
+        tab.setOrientation(LinearLayout.VERTICAL);
+        tab.setGravity(Gravity.CENTER_HORIZONTAL);
+        applyRipple(ctx, tab, false);
+
         TextView tv = new TextView(ctx);
         tv.setText(text);
-        tv.setTextColor(fgColor);
         tv.setTextSize(textSp);
-        tv.setTypeface(null, Typeface.BOLD);
+        tv.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
+        tv.setTextColor(selected ? textMain : textMuted);
         tv.setGravity(Gravity.CENTER);
-        tv.setPadding(dp(ctx, 10), dp(ctx, 4), dp(ctx, 10), dp(ctx, 4));
-        tv.setBackground(roundedBg(ctx, bgColor, 16));
-        return tv;
+        tv.setPadding(dp(ctx, 2), dp(ctx, 10), dp(ctx, 2), dp(ctx, 8));
+        applyTabular(tv);
+        tab.addView(tv, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        View line = new View(ctx);
+        line.setBackgroundColor(selected ? accent : Color.TRANSPARENT);
+        tab.addView(line, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, 2)));
+        return tab;
     }
 
-    public TextView makeChip(Context ctx, String text, boolean selected) {
+    public TextView makeSoftToggle(
+            Context ctx, String text, boolean active, boolean useInk, float textSp, int padHDp, int padVDp
+    ) {
         TextView tv = new TextView(ctx);
         tv.setText(text);
-        tv.setTextSize(12.5f);
-        tv.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
+        tv.setTextSize(textSp);
+        tv.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
         tv.setGravity(Gravity.CENTER);
-        tv.setPadding(dp(ctx, 12), dp(ctx, 6), dp(ctx, 12), dp(ctx, 6));
-        if (selected) {
-            tv.setTextColor(Color.WHITE);
-            tv.setBackground(roundedBg(ctx, accent, 18));
+        tv.setPadding(dp(ctx, padHDp), dp(ctx, padVDp), dp(ctx, padHDp), dp(ctx, padVDp));
+        applyTabular(tv);
+        if (active) {
+            tv.setTextColor(useInk ? inkActiveFg : accentText);
+            tv.setBackground(roundedBg(ctx, useInk ? inkActiveBg : accentSoft, 6));
         } else {
-            tv.setTextColor(textSub);
-            tv.setBackground(roundedStrokeBg(ctx, surface, border, 0.8f, 18));
+            tv.setTextColor(textMuted);
+            tv.setBackgroundColor(Color.TRANSPARENT);
         }
+        applyRipple(ctx, tv, false);
         return tv;
     }
 
-    public View makeProgressBar(Context ctx, double pct, int fillColor) {
+    public LinearLayout makeSearchField(Context ctx, String hint, String initialText, TextWatcher watcher) {
+        LinearLayout wrap = new LinearLayout(ctx);
+        wrap.setOrientation(LinearLayout.HORIZONTAL);
+        wrap.setGravity(Gravity.CENTER_VERTICAL);
+        wrap.setMinimumHeight(dp(ctx, 40));
+        wrap.setBackground(roundedBg(ctx, surfaceAlt, 8));
+        wrap.setPadding(dp(ctx, 12), 0, dp(ctx, 12), 0);
+
+        ImageView icon = makeTintedIcon(ctx, R.drawable.ic_search, 16, textMuted);
+        LinearLayout.LayoutParams ip = (LinearLayout.LayoutParams) icon.getLayoutParams();
+        ip.rightMargin = dp(ctx, 8);
+        wrap.addView(icon, ip);
+
+        EditText et = new EditText(ctx);
+        et.setHint(hint);
+        et.setHintTextColor(textMuted);
+        et.setTextColor(textMain);
+        et.setTextSize(13.5f);
+        et.setSingleLine(true);
+        et.setBackground(null);
+        et.setPadding(0, dp(ctx, 8), 0, dp(ctx, 8));
+        et.setText(initialText);
+        if (watcher != null) {
+            et.addTextChangedListener(watcher);
+        }
+        wrap.addView(et, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        return wrap;
+    }
+
+    public View makeProgressBar(Context ctx, double pct, int fillColor, float heightDp) {
         double clamped = Math.max(0.0, Math.min(100.0, pct));
+        float r = Math.max(1f, heightDp / 2f);
         LinearLayout track = new LinearLayout(ctx);
         track.setOrientation(LinearLayout.HORIZONTAL);
-        track.setBackground(roundedBg(ctx, barTrack, 4));
-        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(ctx, 7));
-        track.setLayoutParams(tp);
+        track.setBackground(roundedBg(ctx, barTrack, r));
+        track.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, Math.max(2, dp(ctx, heightDp))));
 
-        View fill = new View(ctx);
-        fill.setBackground(roundedBg(ctx, fillColor, 4));
-        LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.MATCH_PARENT, (float) clamped);
-        track.addView(fill, fp);
-
-        View rem = new View(ctx);
-        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.MATCH_PARENT, (float) (100.0 - clamped));
-        track.addView(rem, rp);
+        if (clamped > 0.0) {
+            View fill = new View(ctx);
+            fill.setBackground(roundedBg(ctx, fillColor, r));
+            track.addView(fill, new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.MATCH_PARENT, (float) clamped));
+        }
+        if (clamped < 100.0) {
+            View rem = new View(ctx);
+            track.addView(rem, new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.MATCH_PARENT, (float) (100.0 - clamped)));
+        }
         return track;
+    }
+
+    public ScrollView makeMaxHeightScrollView(Context ctx, final int maxHeightPx) {
+        return new ScrollView(ctx) {
+            @Override
+            protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                int capped = MeasureSpec.makeMeasureSpec(maxHeightPx, MeasureSpec.AT_MOST);
+                super.onMeasure(widthMeasureSpec, capped);
+            }
+        };
+    }
+
+    public AlertDialog.Builder dialogBuilder(Context ctx) {
+        int themeRes = dark
+                ? android.R.style.Theme_Material_Dialog_Alert
+                : android.R.style.Theme_Material_Light_Dialog_Alert;
+        return new AlertDialog.Builder(ctx, themeRes);
+    }
+
+    public void showStyledDialog(Context ctx, AlertDialog dialog) {
+        dialog.show();
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new InsetDrawable(
+                    roundedStrokeBg(ctx, surfaceElevated, border, 0.8f, 14),
+                    dp(ctx, 16)));
+        }
+        Button pos = dialog.getButton(DialogInterface.BUTTON_POSITIVE);
+        if (pos != null) pos.setTextColor(accentText);
+        Button neg = dialog.getButton(DialogInterface.BUTTON_NEGATIVE);
+        if (neg != null) neg.setTextColor(textSub);
     }
 }

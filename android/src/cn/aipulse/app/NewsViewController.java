@@ -11,13 +11,16 @@ import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Handler;
 import android.text.Editable;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
-import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -95,32 +98,29 @@ public final class NewsViewController {
         LinearLayout topCtrl = new LinearLayout(activity);
         topCtrl.setOrientation(LinearLayout.HORIZONTAL);
         topCtrl.setGravity(Gravity.CENTER_VERTICAL);
-        topCtrl.setPadding(ThemePalette.dp(activity, 12), ThemePalette.dp(activity, 8),
-                ThemePalette.dp(activity, 12), ThemePalette.dp(activity, 4));
+        topCtrl.setPadding(ThemePalette.dp(activity, 16), ThemePalette.dp(activity, 10),
+                ThemePalette.dp(activity, 16), ThemePalette.dp(activity, 4));
 
-        EditText searchBox = new EditText(activity);
-        searchBox.setHint("搜索快报标题、来源或关键词...");
-        searchBox.setHintTextColor(p.textMuted);
-        searchBox.setTextColor(p.textMain);
-        searchBox.setTextSize(13.5f);
-        searchBox.setSingleLine(true);
-        searchBox.setText(searchQuery);
-        searchBox.setBackground(ThemePalette.roundedStrokeBg(activity, p.surface, p.border, 0.8f, 20));
-        searchBox.setPadding(ThemePalette.dp(activity, 14), ThemePalette.dp(activity, 8),
-                ThemePalette.dp(activity, 14), ThemePalette.dp(activity, 8));
-        searchBox.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            @Override public void afterTextChanged(Editable s) {
-                searchQuery = s == null ? "" : s.toString().trim();
-                applyFilter();
-            }
-        });
+        LinearLayout searchField = p.makeSearchField(
+                activity,
+                "搜索快报标题、来源或关键词",
+                searchQuery,
+                new TextWatcher() {
+                    @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+                    @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                    @Override public void afterTextChanged(Editable s) {
+                        searchQuery = s == null ? "" : s.toString().trim();
+                        applyFilter();
+                    }
+                }
+        );
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         sp.rightMargin = ThemePalette.dp(activity, 8);
-        topCtrl.addView(searchBox, sp);
+        topCtrl.addView(searchField, sp);
 
         globalTransBtn = new TextView(activity);
+        globalTransBtn.setMinimumHeight(ThemePalette.dp(activity, 40));
+        ThemePalette.applyRipple(activity, globalTransBtn, false);
         styleGlobalTransBtn();
         globalTransBtn.setOnClickListener(new View.OnClickListener() {
             @Override
@@ -130,22 +130,26 @@ public final class NewsViewController {
                 perCardTranslate.clear();
                 styleGlobalTransBtn();
                 if (adapter != null) adapter.notifyDataSetChanged();
-                Toast.makeText(activity, globalTranslate ? "英文快报切换为优先中文译文" : "英文快报恢复默认显示原文", Toast.LENGTH_SHORT).show();
+                Toast.makeText(activity,
+                        globalTranslate ? "英文快报切换为优先中文译文" : "英文快报恢复默认显示原文",
+                        Toast.LENGTH_SHORT).show();
             }
         });
         topCtrl.addView(globalTransBtn);
         root.addView(topCtrl);
 
-        // Category chips
+        // Underline category tabs
         HorizontalScrollView hsv = new HorizontalScrollView(activity);
         hsv.setHorizontalScrollBarEnabled(false);
-        hsv.setPadding(ThemePalette.dp(activity, 12), ThemePalette.dp(activity, 4),
-                ThemePalette.dp(activity, 12), ThemePalette.dp(activity, 6));
+        hsv.setClipToPadding(false);
+        hsv.setPadding(ThemePalette.dp(activity, 16), 0, ThemePalette.dp(activity, 16), 0);
         chipRow = new LinearLayout(activity);
         chipRow.setOrientation(LinearLayout.HORIZONTAL);
         hsv.addView(chipRow);
         root.addView(hsv);
         rebuildChips();
+
+        root.addView(p.makeDivider(activity, p.border, 0.75f, 0));
 
         // Empty hint
         emptyView = new TextView(activity);
@@ -158,19 +162,17 @@ public final class NewsViewController {
         emptyView.setVisibility(View.GONE);
         root.addView(emptyView);
 
-        // Recycled ListView
+        // Card-free hairline-divided ListView
         listView = new ListView(activity);
         listView.setDivider(null);
         listView.setDividerHeight(0);
         listView.setSelector(android.R.color.transparent);
         listView.setClipToPadding(false);
-        listView.setPadding(ThemePalette.dp(activity, 12), ThemePalette.dp(activity, 2),
-                ThemePalette.dp(activity, 12), ThemePalette.dp(activity, 14));
+        listView.setPadding(0, 0, 0, ThemePalette.dp(activity, 16));
         adapter = new NewsAdapter();
         listView.setAdapter(adapter);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
-        root.addView(listView, lp);
+        root.addView(listView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         applyFilter();
         return root;
@@ -185,11 +187,11 @@ public final class NewsViewController {
         globalTransBtn.setPadding(ThemePalette.dp(activity, 12), ThemePalette.dp(activity, 8),
                 ThemePalette.dp(activity, 12), ThemePalette.dp(activity, 8));
         if (globalTranslate) {
-            globalTransBtn.setTextColor(Color.WHITE);
-            globalTransBtn.setBackground(ThemePalette.roundedBg(activity, palette.accent, 18));
+            globalTransBtn.setTextColor(palette.inkActiveFg);
+            globalTransBtn.setBackground(ThemePalette.roundedBg(activity, palette.inkActiveBg, 8));
         } else {
             globalTransBtn.setTextColor(palette.textSub);
-            globalTransBtn.setBackground(ThemePalette.roundedStrokeBg(activity, palette.surface, palette.border, 0.8f, 18));
+            globalTransBtn.setBackground(ThemePalette.roundedBg(activity, palette.surfaceAlt, 8));
         }
     }
 
@@ -205,11 +207,11 @@ public final class NewsViewController {
             final String code = CATEGORIES[i][0];
             String label = CATEGORIES[i][1];
             int cnt = "all".equals(code) ? feed.items.size() : (counts.containsKey(code) ? counts.get(code) : 0);
-            TextView chip = palette.makeChip(activity, label + " " + cnt, code.equals(selectedCategory));
+            LinearLayout tab = palette.makeUnderlineTab(activity, label + " " + cnt, code.equals(selectedCategory), 13.5f);
             LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            if (i > 0) cp.leftMargin = ThemePalette.dp(activity, 8);
-            chip.setOnClickListener(new View.OnClickListener() {
+            if (i > 0) cp.leftMargin = ThemePalette.dp(activity, 18);
+            tab.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
                     selectedCategory = code;
@@ -217,7 +219,7 @@ public final class NewsViewController {
                     applyFilter();
                 }
             });
-            chipRow.addView(chip, cp);
+            chipRow.addView(tab, cp);
         }
     }
 
@@ -297,11 +299,28 @@ public final class NewsViewController {
         });
     }
 
-    private int[] categoryBadgeColors(String category) {
-        if ("digest".equals(category)) return new int[]{palette.accentSoft, palette.accentText};
-        if ("community".equals(category)) return new int[]{palette.amberSoft, palette.amber};
-        if ("labs".equals(category)) return new int[]{palette.greenSoft, palette.green};
-        return new int[]{palette.surfaceAlt, palette.textSub};
+    private CharSequence buildMetaText(String sourceName, String tag, String timeText, int sourceColor) {
+        SpannableStringBuilder sb = new SpannableStringBuilder();
+        if (sourceName != null && !sourceName.isEmpty()) {
+            sb.append(sourceName);
+            sb.setSpan(new StyleSpan(Typeface.BOLD), 0, sourceName.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new ForegroundColorSpan(sourceColor), 0, sourceName.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        StringBuilder tail = new StringBuilder();
+        if (tag != null && !tag.isEmpty()) {
+            if (sb.length() > 0) tail.append(" · ");
+            tail.append(tag);
+        }
+        if (timeText != null && !timeText.isEmpty()) {
+            if (sb.length() > 0 || tail.length() > 0) tail.append(" · ");
+            tail.append(timeText);
+        }
+        if (tail.length() > 0) {
+            int start = sb.length();
+            sb.append(tail.toString());
+            sb.setSpan(new ForegroundColorSpan(palette.textMuted), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return sb;
     }
 
     private void openReaderDialog(final Models.NewsItem item) {
@@ -313,84 +332,89 @@ public final class NewsViewController {
 
         LinearLayout container = new LinearLayout(activity);
         container.setOrientation(LinearLayout.VERTICAL);
-        container.setBackgroundColor(palette.surface);
-        container.setPadding(ThemePalette.dp(activity, 18), ThemePalette.dp(activity, 16),
-                ThemePalette.dp(activity, 18), ThemePalette.dp(activity, 14));
+        container.setBackgroundColor(palette.surfaceElevated);
+        container.setPadding(ThemePalette.dp(activity, 20), ThemePalette.dp(activity, 18),
+                ThemePalette.dp(activity, 20), ThemePalette.dp(activity, 16));
 
-        // Top meta row
+        // Top meta row (editorial text line + compact toggle)
         LinearLayout metaRow = new LinearLayout(activity);
         metaRow.setOrientation(LinearLayout.HORIZONTAL);
         metaRow.setGravity(Gravity.CENTER_VERTICAL);
-        int[] cCols = categoryBadgeColors(item.category);
-        metaRow.addView(palette.makePill(activity, item.sourceName, cCols[0], cCols[1], 11.5f));
 
-        TextView timeTv = new TextView(activity);
-        timeTv.setText("  " + Models.formatLocalDateTime(item.publishedMs, item.publishedAt));
-        timeTv.setTextColor(palette.textMuted);
-        timeTv.setTextSize(12);
-        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        metaRow.addView(timeTv, tp);
+        TextView metaTv = new TextView(activity);
+        String localTime = Models.formatLocalDateTime(item.publishedMs, item.publishedAt);
+        metaTv.setText(buildMetaText(item.sourceName, null, localTime, palette.accentText));
+        metaTv.setTextSize(12f);
+        metaTv.setMaxLines(2);
+        metaTv.setEllipsize(TextUtils.TruncateAt.END);
+        ThemePalette.applyTabular(metaTv);
+        LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        mp.rightMargin = ThemePalette.dp(activity, 8);
+        metaRow.addView(metaTv, mp);
 
         final TextView transToggle = new TextView(activity);
         if (item.isEnglish()) {
+            ThemePalette.applyRipple(activity, transToggle, false);
             metaRow.addView(transToggle);
         }
         container.addView(metaRow);
 
-        // Scrollable content
-        ScrollView sv = new ScrollView(activity);
+        // Scrollable content capped by screen height
+        int maxScrollH = Math.round(activity.getResources().getDisplayMetrics().heightPixels * 0.56f);
+        ScrollView sv = palette.makeMaxHeightScrollView(activity, maxScrollH);
         LinearLayout bodyWrap = new LinearLayout(activity);
         bodyWrap.setOrientation(LinearLayout.VERTICAL);
-        bodyWrap.setPadding(0, ThemePalette.dp(activity, 12), 0, ThemePalette.dp(activity, 12));
+        bodyWrap.setPadding(0, ThemePalette.dp(activity, 14), 0, ThemePalette.dp(activity, 14));
 
         final TextView titleTv = new TextView(activity);
         titleTv.setTextColor(palette.textMain);
-        titleTv.setTextSize(18);
+        titleTv.setTextSize(19f);
         titleTv.setTypeface(null, Typeface.BOLD);
+        titleTv.setLineSpacing(0f, 1.3f);
         titleTv.setTextIsSelectable(true);
         bodyWrap.addView(titleTv);
 
         final TextView origSubTv = new TextView(activity);
         origSubTv.setTextColor(palette.textMuted);
         origSubTv.setTextSize(12.5f);
-        origSubTv.setPadding(0, ThemePalette.dp(activity, 4), 0, 0);
+        origSubTv.setPadding(0, ThemePalette.dp(activity, 5), 0, 0);
         origSubTv.setText(item.title);
         bodyWrap.addView(origSubTv);
 
         final TextView bodyTv = new TextView(activity);
         bodyTv.setTextColor(palette.textSub);
-        bodyTv.setTextSize(14.5f);
-        bodyTv.setLineSpacing(0f, 1.45f);
+        bodyTv.setTextSize(15f);
+        bodyTv.setLineSpacing(0f, 1.55f);
         bodyTv.setTextIsSelectable(true);
         bodyTv.setPadding(0, ThemePalette.dp(activity, 12), 0, 0);
         bodyWrap.addView(bodyTv);
 
         sv.addView(bodyWrap);
-        LinearLayout.LayoutParams svp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, ThemePalette.dp(activity, 360));
-        container.addView(sv, svp);
+        container.addView(sv, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         final Runnable refreshReaderText = new Runnable() {
             @Override
             public void run() {
                 String rawBody = (item.content != null && !item.content.isEmpty()) ? item.content : item.summary;
                 if (item.isEnglish()) {
-                    transToggle.setTextSize(12);
+                    transToggle.setTextSize(12f);
                     transToggle.setTypeface(null, Typeface.BOLD);
                     transToggle.setPadding(ThemePalette.dp(activity, 10), ThemePalette.dp(activity, 5),
                             ThemePalette.dp(activity, 10), ThemePalette.dp(activity, 5));
                     if (busy[0]) {
                         transToggle.setText("翻译中...");
                         transToggle.setTextColor(palette.amber);
-                        transToggle.setBackground(ThemePalette.roundedBg(activity, palette.amberSoft, 14));
+                        transToggle.setBackground(ThemePalette.roundedBg(activity, palette.amberSoft, 6));
                     } else if (showZh[0]) {
                         transToggle.setText("看原文");
-                        transToggle.setTextColor(Color.WHITE);
-                        transToggle.setBackground(ThemePalette.roundedBg(activity, palette.accent, 14));
+                        transToggle.setTextColor(palette.accentText);
+                        transToggle.setBackground(ThemePalette.roundedBg(activity, palette.accentSoft, 6));
                     } else {
                         transToggle.setText("译成中文");
-                        transToggle.setTextColor(palette.accentText);
-                        transToggle.setBackground(ThemePalette.roundedBg(activity, palette.accentSoft, 14));
+                        transToggle.setTextColor(palette.textSub);
+                        transToggle.setBackground(ThemePalette.roundedStrokeBg(
+                                activity, Color.TRANSPARENT, palette.borderStrong, 0.8f, 6));
                     }
                 }
 
@@ -479,20 +503,23 @@ public final class NewsViewController {
         }
         refreshReaderText.run();
 
+        container.addView(palette.makeDivider(activity, palette.border, 0.75f, 0));
+
         // Bottom actions
         LinearLayout actions = new LinearLayout(activity);
         actions.setOrientation(LinearLayout.HORIZONTAL);
-        actions.setPadding(0, ThemePalette.dp(activity, 10), 0, 0);
+        actions.setPadding(0, ThemePalette.dp(activity, 12), 0, 0);
 
         TextView openBtn = new TextView(activity);
-        openBtn.setText("浏览器打开原文 ↗");
-        openBtn.setTextColor(Color.WHITE);
+        openBtn.setText("浏览器打开原文");
+        openBtn.setTextColor(palette.inkActiveFg);
         openBtn.setTextSize(13.5f);
         openBtn.setTypeface(null, Typeface.BOLD);
         openBtn.setGravity(Gravity.CENTER);
         openBtn.setPadding(ThemePalette.dp(activity, 14), ThemePalette.dp(activity, 10),
                 ThemePalette.dp(activity, 14), ThemePalette.dp(activity, 10));
-        openBtn.setBackground(ThemePalette.roundedBg(activity, palette.accent, 12));
+        openBtn.setBackground(ThemePalette.roundedBg(activity, palette.inkActiveBg, 8));
+        ThemePalette.applyRipple(activity, openBtn, false);
         openBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -515,7 +542,9 @@ public final class NewsViewController {
         copyBtn.setGravity(Gravity.CENTER);
         copyBtn.setPadding(ThemePalette.dp(activity, 12), ThemePalette.dp(activity, 10),
                 ThemePalette.dp(activity, 12), ThemePalette.dp(activity, 10));
-        copyBtn.setBackground(ThemePalette.roundedStrokeBg(activity, palette.surfaceAlt, palette.border, 0.8f, 12));
+        copyBtn.setBackground(ThemePalette.roundedStrokeBg(
+                activity, Color.TRANSPARENT, palette.borderStrong, 0.8f, 8));
+        ThemePalette.applyRipple(activity, copyBtn, false);
         copyBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -526,14 +555,13 @@ public final class NewsViewController {
                 }
             }
         });
-        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.8f);
-        actions.addView(copyBtn, cp);
+        actions.addView(copyBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.8f));
         container.addView(actions);
 
-        AlertDialog dialog = new AlertDialog.Builder(activity)
+        AlertDialog dialog = palette.dialogBuilder(activity)
                 .setView(container)
                 .create();
-        dialog.show();
+        palette.showStyledDialog(activity, dialog);
     }
 
     private final class NewsAdapter extends BaseAdapter {
@@ -544,62 +572,71 @@ public final class NewsViewController {
         @Override
         public View getView(int position, View convertView, ViewGroup parent) {
             final Models.NewsItem item = filtered.get(position);
+            boolean isLead = (position == 0 && "all".equals(selectedCategory) && searchQuery.isEmpty());
+            boolean read = repo.isRead(item.id);
 
             LinearLayout wrapper = new LinearLayout(activity);
             wrapper.setOrientation(LinearLayout.VERTICAL);
-            wrapper.setPadding(0, ThemePalette.dp(activity, 4), 0, ThemePalette.dp(activity, 5));
 
-            LinearLayout card = palette.makeCard(activity, 14, 12);
+            LinearLayout row = new LinearLayout(activity);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(
+                    ThemePalette.dp(activity, 16),
+                    ThemePalette.dp(activity, isLead ? 18 : 14),
+                    ThemePalette.dp(activity, 16),
+                    ThemePalette.dp(activity, 14)
+            );
+            ThemePalette.applyRipple(activity, row, false);
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    openReaderDialog(item);
+                }
+            });
 
-            // Row 1: source pill + tag + time + optional 译/原 pill
+            // Meta line: source · tag · relative time + compact translate toggle
             LinearLayout top = new LinearLayout(activity);
             top.setOrientation(LinearLayout.HORIZONTAL);
             top.setGravity(Gravity.CENTER_VERTICAL);
 
-            int[] cols = categoryBadgeColors(item.category);
-            top.addView(palette.makePill(activity, item.sourceName, cols[0], cols[1], 11f));
-
-            if (!item.tags.isEmpty()) {
-                TextView tagTv = palette.makePill(activity, item.tags.get(0), palette.surfaceAlt, palette.textSub, 10.5f);
-                LinearLayout.LayoutParams tgp = new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                tgp.leftMargin = ThemePalette.dp(activity, 6);
-                top.addView(tagTv, tgp);
-            }
-
-            TextView timeTv = new TextView(activity);
-            timeTv.setText(Models.formatRelativeTime(item.publishedMs, item.publishedAt));
-            timeTv.setTextColor(palette.textMuted);
-            timeTv.setTextSize(11.5f);
-            timeTv.setGravity(Gravity.END);
-            LinearLayout.LayoutParams tmp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-            tmp.leftMargin = ThemePalette.dp(activity, 6);
-            top.addView(timeTv, tmp);
+            String tag = item.tags.isEmpty() ? null : item.tags.get(0);
+            String relTime = Models.formatRelativeTime(item.publishedMs, item.publishedAt);
+            TextView metaTv = new TextView(activity);
+            metaTv.setText(buildMetaText(item.sourceName, tag, relTime, read ? palette.textMuted : palette.accentText));
+            metaTv.setTextSize(12f);
+            metaTv.setMaxLines(1);
+            metaTv.setEllipsize(TextUtils.TruncateAt.END);
+            ThemePalette.applyTabular(metaTv);
+            top.addView(metaTv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
             final boolean showZh = isCardTranslated(item);
             final boolean isBusy = translatingIds.contains(item.id);
             if (item.isEnglish()) {
                 TextView trBtn = new TextView(activity);
                 trBtn.setTextSize(11.5f);
-                trBtn.setTypeface(null, Typeface.BOLD);
-                trBtn.setPadding(ThemePalette.dp(activity, 9), ThemePalette.dp(activity, 3),
-                        ThemePalette.dp(activity, 9), ThemePalette.dp(activity, 3));
+                trBtn.setPadding(ThemePalette.dp(activity, 10), ThemePalette.dp(activity, 4),
+                        ThemePalette.dp(activity, 10), ThemePalette.dp(activity, 4));
+                ThemePalette.applyRipple(activity, trBtn, false);
                 if (isBusy) {
                     trBtn.setText("译...");
+                    trBtn.setTypeface(null, Typeface.BOLD);
                     trBtn.setTextColor(palette.amber);
-                    trBtn.setBackground(ThemePalette.roundedBg(activity, palette.amberSoft, 12));
+                    trBtn.setBackground(ThemePalette.roundedBg(activity, palette.amberSoft, 6));
                 } else if (showZh) {
                     trBtn.setText("原");
-                    trBtn.setTextColor(Color.WHITE);
-                    trBtn.setBackground(ThemePalette.roundedBg(activity, palette.accent, 12));
+                    trBtn.setTypeface(null, Typeface.BOLD);
+                    trBtn.setTextColor(palette.accentText);
+                    trBtn.setBackground(ThemePalette.roundedBg(activity, palette.accentSoft, 6));
                 } else {
                     trBtn.setText("译");
-                    trBtn.setTextColor(palette.accentText);
-                    trBtn.setBackground(ThemePalette.roundedBg(activity, palette.accentSoft, 12));
+                    trBtn.setTypeface(null, Typeface.NORMAL);
+                    trBtn.setTextColor(palette.textSub);
+                    trBtn.setBackground(ThemePalette.roundedStrokeBg(
+                            activity, Color.TRANSPARENT, palette.borderStrong, 0.8f, 6));
                 }
                 LinearLayout.LayoutParams trp = new LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                trp.leftMargin = ThemePalette.dp(activity, 8);
+                trp.leftMargin = ThemePalette.dp(activity, 10);
                 trBtn.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -614,10 +651,8 @@ public final class NewsViewController {
                 });
                 top.addView(trBtn, trp);
             }
-            card.addView(top);
+            row.addView(top);
 
-            // Title
-            boolean read = repo.isRead(item.id);
             String titleText = item.title;
             String summaryText = item.summary;
             if (showZh) {
@@ -636,31 +671,27 @@ public final class NewsViewController {
             TextView titleTv = new TextView(activity);
             titleTv.setText(titleText);
             titleTv.setTextColor(read ? palette.textMuted : palette.textMain);
-            titleTv.setTextSize(15.5f);
+            titleTv.setTextSize(isLead ? 18.5f : 16f);
             titleTv.setTypeface(null, read ? Typeface.NORMAL : Typeface.BOLD);
-            titleTv.setLineSpacing(0f, 1.25f);
-            titleTv.setPadding(0, ThemePalette.dp(activity, 8), 0, ThemePalette.dp(activity, 4));
-            card.addView(titleTv);
+            titleTv.setLineSpacing(0f, 1.28f);
+            titleTv.setPadding(0, ThemePalette.dp(activity, 6), 0, ThemePalette.dp(activity, 5));
+            row.addView(titleTv);
 
             if (summaryText != null && !summaryText.isEmpty() && !summaryText.equals(titleText)) {
                 TextView sumTv = new TextView(activity);
                 sumTv.setText(summaryText);
                 sumTv.setTextColor(read ? palette.textMuted : palette.textSub);
-                sumTv.setTextSize(13f);
-                sumTv.setMaxLines(3);
+                sumTv.setTextSize(13.5f);
+                sumTv.setMaxLines(isLead ? 4 : 3);
                 sumTv.setEllipsize(TextUtils.TruncateAt.END);
-                sumTv.setLineSpacing(0f, 1.3f);
-                card.addView(sumTv);
+                sumTv.setLineSpacing(0f, 1.4f);
+                row.addView(sumTv);
             }
 
-            card.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    openReaderDialog(item);
-                }
-            });
-
-            wrapper.addView(card);
+            wrapper.addView(row);
+            if (position < filtered.size() - 1) {
+                wrapper.addView(palette.makeDivider(activity, palette.border, 0.75f, 16));
+            }
             return wrapper;
         }
     }
