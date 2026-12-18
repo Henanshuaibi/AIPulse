@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 import json
 import tempfile
 import unittest
@@ -8,6 +9,13 @@ from scraper.sync_all import run_sync
 
 class TestSyncAll(unittest.TestCase):
     def test_source_failure_carries_forward_previous_data(self):
+        now = datetime.now(timezone.utc).replace(microsecond=0)
+        iso = lambda dt: dt.isoformat().replace("+00:00", "Z")
+        prev_updated = iso(now - timedelta(days=1))
+        prev_1_pub = iso(now - timedelta(hours=5))
+        prev_empty_pub = iso(now - timedelta(hours=6))
+        fresh_1_pub = iso(now - timedelta(hours=1))
+
         with tempfile.TemporaryDirectory() as tmp:
             prev_dir = Path(tmp) / "prev"
             out_dir = Path(tmp) / "out"
@@ -32,7 +40,7 @@ class TestSyncAll(unittest.TestCase):
                 },
             }
             prev_news = {
-                "updated_at": "2026-12-08T10:00:00Z",
+                "updated_at": prev_updated,
                 "items": [
                     {
                         "id": "prev_1",
@@ -47,7 +55,7 @@ class TestSyncAll(unittest.TestCase):
                         "source_name": "Failing Source",
                         "category": "digest",
                         "lang": "en",
-                        "published_at": "2026-12-09T09:00:00Z",
+                        "published_at": prev_1_pub,
                         "tags": [],
                     },
                     {
@@ -63,7 +71,7 @@ class TestSyncAll(unittest.TestCase):
                         "source_name": "Empty Source",
                         "category": "cn",
                         "lang": "zh",
-                        "published_at": "2026-12-09T08:00:00Z",
+                        "published_at": prev_empty_pub,
                         "tags": [],
                     },
                 ],
@@ -119,7 +127,7 @@ class TestSyncAll(unittest.TestCase):
                         "source_name": "Healthy Source",
                         "category": "labs",
                         "lang": "en",
-                        "published_at": "2026-12-09T11:00:00Z",
+                        "published_at": fresh_1_pub,
                         "tags": [],
                     }
                 ]
